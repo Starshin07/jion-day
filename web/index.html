@@ -288,6 +288,9 @@ textarea{min-height:96px;resize:vertical;max-height:55dvh;overflow:auto}
 .empty{text-align:center;color:var(--muted);padding:22px 10px}
 audio{width:100%;margin-top:8px}
 .tl{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+button.cd{font:inherit;color:inherit;cursor:pointer;-webkit-appearance:none;appearance:none;padding:0;margin:0;box-sizing:border-box}
+button.cd:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+button.cd:active{transform:scale(.94)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .cal>*{min-width:0}
 .wk{text-align:center;font-size:13px;color:var(--muted);font-weight:500}
@@ -345,7 +348,15 @@ function check(){return '<svg viewBox="0 0 24 24" width="22" height="22" fill="n
 /* ---------- derived ---------- */
 function perLevel(){return Math.max(1,+S.cfg.wordsPerLevel||10)}
 function activeTasks(){return S.tasks.filter(function(t){return t.active!==false}).sort(function(a,b){return (a.order||0)-(b.order||0)})}
-function todayCheck(){var d=today();return S.checks.filter(function(c){return c.id===d})[0]||{done:[],completed:false}}
+function checkOf(d){return S.checks.filter(function(c){return c.id===d})[0]||{done:[],completed:false}}
+function todayCheck(){return checkOf(today())}
+function setCheck(d,id){
+  var tc=checkOf(d),cur=(tc.done||[]).slice(),i=cur.indexOf(id);
+  if(i>-1)cur.splice(i,1);else cur.push(id);
+  var ids=activeTasks().map(function(t){return t.id}),done=cur.filter(function(x){return ids.indexOf(x)>-1});
+  var comp=ids.length>0&&ids.every(function(x){return done.indexOf(x)>-1}),was=!!tc.completed;
+  setDoc('checks/'+d,{date:d,done:done,completed:comp});
+  return comp&&!was}
 function missionCount(){return S.checks.filter(function(c){return c.completed}).length}
 function level(){return 1+Math.floor(S.words.length/perLevel())}
 function readTitle(n){return n>=30?'독서왕':n>=15?'책벌레':n>=5?'독서 탐험가':n>=1?'책 친구':'독서 새싹'}
@@ -629,10 +640,12 @@ function calendar(){
   var td=today(),cnt=0,cells='',i,d;
   for(i=0;i<first;i++)cells+='<div class="cd blank"></div>';
   for(d=1;d<=days;d++){var k=y+'-'+pad(m+1)+'-'+pad(d),on=!!map[k];if(on)cnt++;
-    cells+='<div class="cd'+(k===td?' today':'')+(k>td?' fut':'')+'"><span class="dn">'+d+'</span>'+(on?'<span class="s-mission">'+sMini()+'</span>':'')+'</div>'}
+    var inner='<span class="dn">'+d+'</span>'+(on?'<span class="s-mission">'+sMini()+'</span>':'');
+    cells+=(k>td?'<div class="cd fut">'+inner+'</div>'
+      :'<button class="cd'+(k===td?' today':'')+'" data-act="dayEdit" data-d="'+k+'" aria-label="'+(m+1)+'월 '+d+'일 할 일">'+inner+'</button>')}
   var wk=['일','월','화','수','목','금','토'].map(function(w,j){return '<div class="wk'+(j===0?' sun':'')+'">'+w+'</div>'}).join('');
   return '<div class="card"><div class="calhead"><button class="x" data-act="calPrev" aria-label="이전 달">‹</button><h3>'+y+'년 '+(m+1)+'월 임무완수</h3><button class="x" data-act="calNext" aria-label="다음 달">›</button></div>'
-   +'<p class="muted small" style="margin:6px 0 10px;text-align:center">이 달에 '+cnt+'일 임무를 완수했어요</p><div class="cal">'+wk+cells+'</div></div>'}
+   +'<p class="muted small" style="margin:6px 0 10px;text-align:center">이 달에 '+cnt+'일 임무를 완수했어요. 날짜를 누르면 그날 할 일을 채울 수 있어요.</p><div class="cal">'+wk+cells+'</div></div>'}
 function monthDots(){
   var n=new Date(),y=n.getFullYear(),m=n.getMonth(),days=new Date(y,m+1,0).getDate(),map={};
   S.checks.forEach(function(c){if(c.completed)map[c.id]=1});
@@ -648,6 +661,18 @@ function news(){
    +(a?'<button class="btn alt" data-act="tab" data-k="words">뜻을 기다리는 단어 <span class="badge">'+a+'</span></button>':'')
    +(b?'<button class="btn alt" data-act="tab" data-k="heart">새 부탁 <span class="badge">'+b+'</span></button>':'')
    +(c?'<button class="btn alt" data-act="tab" data-k="heart">새 마음 한마디 <span class="badge">'+c+'</span></button>':'')+'</div></div>'}
+function daySheet(d){
+  var tasks=activeTasks(),tc=checkOf(d),done=tc.done||[];
+  var rows=tasks.length?tasks.map(function(t){var on=done.indexOf(t.id)>-1;
+    return '<button class="task'+(on?' on':'')+'" data-act="dayTog" data-d="'+esc(d)+'" data-id="'+esc(t.id)+'" aria-pressed="'+on+'"><span class="box">'+check()+'</span><span class="t">'+esc(t.title)+'</span></button>'}).join('')
+    :'<div class="empty">넣어 둔 할 일이 없어요.</div>';
+  var n=tasks.filter(function(t){return done.indexOf(t.id)>-1}).length;
+  openSheet(fmtDate(d)+' 할 일',
+   '<p class="muted small" style="margin:0 0 10px">'+n+' / '+tasks.length+' 했어요'+(d===today()?'':' · 지난 날이에요')+'</p>'
+   +'<div class="stack" style="gap:8px">'+rows+'</div>'
+   +(tc.completed?'<p style="margin:12px 0 0;text-align:center;font-family:var(--font-display);font-size:20px;color:var(--mission)">이 날은 임무 완수!</p>':'')
+   +'<button class="btn" id="ok" style="margin-top:14px">닫기</button>',
+   function(w){$('#ok',w).addEventListener('click',closeSheet)})}
 function taskList(tasks,done){
   return tasks.length?tasks.map(function(t){var on=done.indexOf(t.id)>-1;
     return '<button class="task'+(on?' on':'')+'" data-act="toggle" data-id="'+esc(t.id)+'" aria-pressed="'+on+'"><span class="box">'+check()+'</span><span class="t">'+esc(t.title)+'</span></button>'}).join('')
@@ -1114,12 +1139,12 @@ var A={
  zoom:function(el){lightbox(el.dataset.src,el.dataset.cap,el.dataset.id)},
  bf:function(el){S.bf=el.dataset.k;render()},
  toggle:function(el){
-  var id=el.dataset.id,d=today(),tc=todayCheck(),cur=(tc.done||[]).slice(),i=cur.indexOf(id);
-  if(i>-1)cur.splice(i,1);else cur.push(id);
-  var ids=activeTasks().map(function(t){return t.id}),done=cur.filter(function(x){return ids.indexOf(x)>-1});
-  var comp=ids.length>0&&ids.every(function(x){return done.indexOf(x)>-1}),was=!!tc.completed;
-  setDoc('checks/'+d,{date:d,done:done,completed:comp});
-  if(comp&&!was)popStamp('mission','임무 완수!')},
+  if(setCheck(today(),el.dataset.id))popStamp('mission','임무 완수!')},
+ dayTog:function(el){
+  var d=el.dataset.d;
+  if(setCheck(d,el.dataset.id))popStamp('mission','임무 완수!');
+  setTimeout(function(){daySheet(d)},80)},
+ dayEdit:function(el){daySheet(el.dataset.d)},
  parent:function(){
   if(S.parent){S.parent=false;render();return}
   var has=!!S.cfg.pin;
@@ -1133,10 +1158,11 @@ var A={
     $('#pinok',w).addEventListener('click',go);inp.addEventListener('keydown',function(e){if(e.key==='Enter')go()})})},
  praiseNew:function(){
   openSheet('칭찬 도장 찍기','<div class="field"><label for="r">무엇을 칭찬할까요?</label><textarea id="r" placeholder="예: 동생이랑 사이좋게 놀았어요"></textarea></div>'
-   +'<p class="muted small" style="margin:0 0 10px">오늘 '+praiseToday()+'개 찍었어요. 하루에 여러 번 찍어도 돼요.</p>'
+   +'<div class="field"><label for="pd">언제 한 일인가요?</label><input type="date" id="pd" value="'+today()+'" max="'+today()+'"></div>'
+   +'<p class="muted small" style="margin:0 0 10px">오늘 '+praiseToday()+'개 찍었어요. 하루에 여러 번 찍어도 되고, 지난 날로도 찍을 수 있어요.</p>'
    +'<button class="btn" id="ok">도장 찍기</button>',function(w){
    $('#ok',w).addEventListener('click',function(){
-     var d=today(),r=$('#r',w).value.trim();
+     var d=$('#pd',w).value||today(),r=$('#r',w).value.trim();
      addDoc('praise',{date:d,reason:r,at:Date.now(),createdAt:Date.now()});
      closeSheet();popStamp('praise','칭찬 도장!')})})},
  praiseDel:function(el){confirmSheet('이 칭찬 도장을 지울까요?',function(){delDoc('praise/'+el.dataset.id);toast('지웠어요')})},
