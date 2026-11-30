@@ -676,7 +676,7 @@ function daySheet(d){
 function taskList(tasks,done){
   return tasks.length?tasks.map(function(t){var on=done.indexOf(t.id)>-1;
     return '<button class="task'+(on?' on':'')+'" data-act="toggle" data-id="'+esc(t.id)+'" aria-pressed="'+on+'"><span class="box">'+check()+'</span><span class="t">'+esc(t.title)+'</span></button>'}).join('')
-   :'<div class="empty">오늘 할 일이 아직 없어요.'+(S.parent?'<br><button class="btn" data-act="settings" style="margin-top:10px">할 일 넣기</button>':'')+'</div>'}
+   :'<div class="empty">오늘 할 일이 아직 없어요.'+(S.parent?'<br><button class="btn" data-act="editTasks" style="margin-top:10px">할 일 넣기</button>':'')+'</div>'}
 /* ---------- dates & grouping ---------- */
 function dateAdd(n){var d=new Date();d.setDate(d.getDate()+n);return ymd(d)}
 function dOf(s){var p=String(s||'').split('-');return new Date(+p[0],(+p[1]||1)-1,+p[2]||1)}
@@ -945,7 +945,8 @@ function viewHome(){
   var banner=all?'<div class="card done-banner s-mission">'+sMission()+'<span>오늘 임무 완수!</span></div>':'';
   return '<div class="home"><div class="stack">'+hero()+news()+'</div><div class="stack">'+ptaskCard()+msgCard()
    +'<div class="card stack" style="gap:10px"><div class="tl"><h2>오늘 할 일</h2><span class="muted small">'+done.filter(function(i){return tasks.some(function(t){return t.id===i})}).length+' / '+tasks.length+'</span></div>'+list
-   +'<button class="btn alt" data-act="timer">⏱ 집중 타이머</button></div>'+banner+schedCard()+prepCard()
+   +'<button class="btn alt" data-act="timer">⏱ 집중 타이머</button>'
+   +(S.parent?'<button class="btn alt" data-act="editTasks">할 일 고치기</button>':'')+'</div>'+banner+schedCard()+prepCard()
    +'<div class="stamps"><div class="card stamp s-mission">'+sMission()+'<b>'+missionCount()+'</b><span class="small muted">임무완수</span></div>'
    +'<div class="card stamp s-praise">'+sPraise()+'<b>'+S.praise.length+'</b><span class="small muted">칭찬</span></div>'
    +'<div class="card stamp s-book">'+sBook()+'<b>'+S.books.length+'</b><span class="small muted">독서왕</span></div></div>'
@@ -1241,6 +1242,7 @@ var A={
   openSheet('답장 쓰기','<p class="muted">'+esc(o.text||'')+'</p><div class="field"><label for="rp">지온이에게</label><textarea id="rp">'+esc(o.reply||'')+'</textarea></div><button class="btn" id="ok">보내기</button>',function(w){
    $('#ok',w).addEventListener('click',function(){var n=Object.assign({},o);delete n.id;n.reply=$('#rp',w).value.trim();n.seen=true;setDoc(c+'/'+o.id,n);closeSheet()})})},
  settings:function(){settingsSheet()},
+ editTasks:function(){taskSheet()},
  calPrev:function(){var b=S.cal||new Date();S.cal=new Date(b.getFullYear(),b.getMonth()-1,1);render()},
  calNext:function(){var b=S.cal||new Date();S.cal=new Date(b.getFullYear(),b.getMonth()+1,1);render()},
  padOn:function(){S.pad=true;try{location.hash='pad'}catch(e){}render();window.scrollTo(0,0)},
@@ -1272,11 +1274,44 @@ function songSheet(s){
      if(audioFile)upload(audioFile.file,audioFile.type).then(save).catch(function(){btn.disabled=false;btn.textContent='저장';toast('파일을 올리지 못했어요. 18MB보다 작은 소리 파일인지 확인해 주세요.')});
      else save(s?s.audio:'')})})}
 
+function taskSheet(){
+  function rows(){
+    var ts=activeTasks();
+    if(!ts.length)return '<p class="muted small" style="margin:0">아직 할 일이 없어요. 아래에 적어서 넣어 주세요.</p>';
+    return ts.map(function(t,i){
+      return '<div class="row"><span class="grow">'+esc(t.title)+'</span>'
+       +'<button class="btn alt" data-up="'+esc(t.id)+'"'+(i===0?' disabled':'')+' aria-label="위로">▲</button>'
+       +'<button class="btn alt" data-dn="'+esc(t.id)+'"'+(i===ts.length-1?' disabled':'')+' aria-label="아래로">▼</button>'
+       +'<button class="btn alt" data-del="'+esc(t.id)+'" aria-label="'+esc(t.title)+' 지우기">지우기</button></div>'}).join('')}
+  openSheet('오늘 할 일 고치기',
+   '<div id="tl2" class="stack" style="gap:8px">'+rows()+'</div>'
+   +'<div class="row" style="margin-top:10px"><input type="text" id="nt2" class="grow" placeholder="예: 양치하기" autocomplete="off" aria-label="새 할 일"><button class="btn alt" id="na2">넣기</button></div>'
+   +'<p class="muted small" style="margin:10px 0 0">고친 할 일은 바로 오늘 화면에 보여요. ▲▼로 순서를 바꿀 수 있어요.</p>'
+   +'<button class="btn" id="ok" style="margin-top:14px">닫기</button>',
+   function(w){
+    function refresh(){$('#tl2',w).innerHTML=rows()}
+    function add(){var v=$('#nt2',w).value.trim();if(!v){toast('할 일을 적어 주세요');return}
+      var mx=S.tasks.reduce(function(m,t){return Math.max(m,t.order||0)},0);
+      addDoc('tasks',{title:v,order:mx+1,active:true});$('#nt2',w).value='';$('#nt2',w).focus();setTimeout(refresh,400)}
+    $('#na2',w).addEventListener('click',add);
+    $('#nt2',w).addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();add()}});
+    $('#tl2',w).addEventListener('click',function(e){
+      var d=e.target.closest('[data-del]'),u=e.target.closest('[data-up]'),n=e.target.closest('[data-dn]');
+      if(d){delDoc('tasks/'+d.dataset.del);setTimeout(refresh,400);return}
+      var id=u?u.dataset.up:n?n.dataset.dn:null;if(!id)return;
+      var ts=activeTasks(),i=ts.map(function(t){return t.id}).indexOf(id),j=u?i-1:i+1;
+      if(i<0||j<0||j>=ts.length)return;
+      var a=ts[i],b=ts[j],ao=Object.assign({},a),bo=Object.assign({},b);
+      delete ao.id;delete bo.id;
+      var t1=a.order||0,t2=b.order||0;
+      if(t1===t2){t1=i;t2=j}
+      ao.order=t2;bo.order=t1;
+      setDoc('tasks/'+a.id,ao);setDoc('tasks/'+b.id,bo);setTimeout(refresh,450)});
+    $('#ok',w).addEventListener('click',closeSheet)})}
 function settingsSheet(){
   var ph={},dp={};
-  function taskRows(){return activeTasks().map(function(t){return '<div class="row"><span class="grow">'+esc(t.title)+'</span><button class="btn alt" data-del="'+esc(t.id)+'" aria-label="'+esc(t.title)+' 지우기">지우기</button></div>'}).join('')||'<p class="muted small">할 일이 없어요.</p>'}
   openSheet('설정',
-   '<div class="field"><span class="lab">오늘 할 일 목록</span><div id="tl" class="stack" style="gap:8px">'+taskRows()+'</div><div class="row"><input type="text" id="nt" class="grow" placeholder="새 할 일" autocomplete="off" aria-label="새 할 일"><button class="btn" id="na">넣기</button></div></div>'
+   '<div class="field"><span class="lab">오늘 할 일 목록</span><button type="button" class="btn alt" data-act="editTasks">할 일 고치기 ('+activeTasks().length+'개)</button></div>'
    +'<div class="field"><label for="pl">단어 몇 개마다 레벨 업</label><input type="number" id="pl" min="1" max="50" value="'+perLevel()+'"></div>'
    +(ASSETS?photoField('cp','지온이 캐릭터 그림 바꾸기')
      +photoField('dp','사전 배경 그림 올리기')
@@ -1286,11 +1321,6 @@ function settingsSheet(){
    function(w){bindPhoto('cp',ph);bindPhoto('dp',dp,null,1280);
     var dc=$('#dclr',w);
     if(dc)dc.addEventListener('click',function(){patchCfg({dictBg:''});toast('사전 배경을 지웠어요')});
-    function refresh(){$('#tl',w).innerHTML=taskRows()}
-    $('#na',w).addEventListener('click',function(){var v=$('#nt',w).value.trim();if(!v)return;
-      var mx=S.tasks.reduce(function(m,t){return Math.max(m,t.order||0)},0);
-      addDoc('tasks',{title:v,order:mx+1,active:true});$('#nt',w).value='';setTimeout(refresh,400)});
-    $('#tl',w).addEventListener('click',function(e){var b=e.target.closest('[data-del]');if(!b)return;delDoc('tasks/'+b.dataset.del);setTimeout(refresh,400)});
     $('#ok',w).addEventListener('click',function(){
      var np=$('#np',w).value;if(np&&!/^\d{4}$/.test(np)){toast('비밀번호는 숫자 4자리예요');return}
      var patch={wordsPerLevel:Math.max(1,Math.min(50,+$('#pl',w).value||10))};
