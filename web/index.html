@@ -1040,10 +1040,11 @@ function viewHome(){
   var tasks=activeTasks(),tc=todayCheck(),done=tc.done||[],all=tasks.length>0&&tc.completed;
   var list=taskList(tasks,done);
   var banner=all?'<div class="card done-banner s-mission">'+sMission()+'<span>오늘 임무 완수!</span></div>':'';
-  return '<div class="home"><div class="stack">'+hero()+news()+'</div><div class="stack">'+goalCard('jion')+ptaskCard()+(S.parent?goalCard('parent')+pCalendar():'')+msgCard()
+  return '<div class="home"><div class="stack">'+hero()+news()+'</div><div class="stack">'+msgCard()
    +'<div class="card stack" style="gap:10px"><div class="tl"><h2>오늘 할 일</h2><span class="muted small">'+done.filter(function(i){return tasks.some(function(t){return t.id===i})}).length+' / '+tasks.length+'</span></div>'+list
    +'<button class="btn alt" data-act="timer">⏱ 집중 타이머</button>'
-   +(S.parent?'<button class="btn alt" data-act="editTasks">할 일 고치기</button>':'')+'</div>'+banner+schedCard()+prepCard()
+   +(S.parent?'<button class="btn alt" data-act="editTasks">할 일 고치기</button>':'')+'</div>'+banner+schedCard()+prepCard()+goalCard('jion')
+   +ptaskCard()+(S.parent?goalCard('parent')+pCalendar():'')
    +'<div class="stamps"><div class="card stamp s-mission">'+sMission()+'<b>'+missionCount()+'</b><span class="small muted">임무완수</span></div>'
    +'<div class="card stamp s-praise">'+sPraise()+'<b>'+S.praise.length+'</b><span class="small muted">칭찬</span></div>'
    +'<div class="card stamp s-book">'+sBook()+'<b>'+S.books.length+'</b><span class="small muted">독서왕</span></div></div>'
