@@ -1167,8 +1167,10 @@ function viewHeart(){
      +'<div class="small" style="margin-top:6px;color:'+(r.seen?'var(--book)':'var(--muted)')+'">'+(r.seen?'엄마·아빠가 확인했어요':'기다리는 중')+'</div>'
      +(r.reply?'<div class="bubble"><span class="small muted">엄마·아빠 답장</span><br>'+esc(r.reply)+'</div>':'')
      +(S.parent?'<div class="row" style="margin-top:8px"><button class="btn alt" data-act="reply" data-c="reqs" data-id="'+esc(r.id)+'">답장 쓰기</button>'+(r.seen?'':'<button class="btn alt" data-act="seen" data-c="reqs" data-id="'+esc(r.id)+'">확인했어요</button>')+'</div>':'')+'</div>'}).join('')||'<div class="empty">아직 보낸 부탁이 없어요.</div>';
-  return '<div class="stack"><div class="card stack" style="gap:10px"><h2>오늘 내 마음</h2><button class="btn" data-act="moodNew">마음 한마디 남기기</button></div>'+mh
-   +'<div class="card stack" style="gap:10px"><h2>부탁하기</h2><p class="muted small" style="margin:0">준비물이나 부탁을 엄마·아빠에게 보내요.</p><button class="btn" data-act="reqNew">부탁 보내기</button></div>'+rh+'</div>'}
+  return '<div class="stack">'
+   +(S.parent?'':'<div class="card stack" style="gap:10px"><h2>오늘 내 마음</h2><button class="btn" data-act="moodNew">마음 한마디 남기기</button></div>')+mh
+   +(S.parent?'':'<div class="card stack" style="gap:10px"><h2>부탁하기</h2><p class="muted small" style="margin:0">준비물이나 부탁을 엄마·아빠에게 보내요.</p><button class="btn" data-act="reqNew">부탁 보내기</button></div>')
+   +(S.parent&&!mh&&!rh?'<div class="empty">지온이가 보낸 마음이나 부탁이 아직 없어요.</div>':'')+rh+'</div>'}
 
 function render(){
   var app=$('#app'),nav=$('#nav');
@@ -1263,17 +1265,7 @@ var A={
   if(setCheck(d,el.dataset.id))popStamp('mission','임무 완수!');
   setTimeout(function(){daySheet(d)},80)},
  dayEdit:function(el){daySheet(el.dataset.d)},
- parent:function(){
-  if(S.parent){S.parent=false;render();return}
-  var has=!!S.cfg.pin;
-  openSheet(has?'부모 확인':'부모 비밀번호 만들기',
-   '<p class="muted small">'+(has?'숫자 4자리를 넣어 주세요.':'지온이가 부모 모드로 들어가지 못하게 숫자 4자리를 정해 주세요.')+'</p><div class="field"><input type="password" id="pin" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="비밀번호 4자리"></div><div id="perr" class="small" style="color:var(--mission);min-height:20px"></div><button class="btn" id="pinok">확인</button>',
-   function(w){var inp=$('#pin',w);inp.focus();
-    function go(){var v=inp.value;if(!/^\d{4}$/.test(v)){$('#perr',w).textContent='숫자 4자리로 넣어 주세요.';return}
-      if(has){if(v!==String(S.cfg.pin)){$('#perr',w).textContent='번호가 달라요.';inp.value='';return}}
-      else patchCfg({pin:v});
-      S.parent=true;closeSheet();render()}
-    $('#pinok',w).addEventListener('click',go);inp.addEventListener('keydown',function(e){if(e.key==='Enter')go()})})},
+ parent:function(){S.parent=!S.parent;render();toast(S.parent?'부모 모드예요':'지온이 모드예요')},
  praiseNew:function(){
   openSheet('칭찬 도장 찍기','<div class="field"><label for="r">무엇을 칭찬할까요?</label><textarea id="r" placeholder="예: 동생이랑 사이좋게 놀았어요"></textarea></div>'
    +'<div class="field"><label for="pd">언제 한 일인가요?</label><input type="date" id="pd" value="'+today()+'" max="'+today()+'"></div>'
@@ -1434,14 +1426,12 @@ function settingsSheet(){
      +photoField('dp','사전 배경 그림 올리기')
      +'<div class="row" style="margin-bottom:12px"><button class="btn alt" id="dclr">사전 배경 지우기</button></div>':'')
    +'<div class="field"><span class="lab">가족 코드</span><button type="button" class="btn alt" data-act="showFam">가족 코드 보기 · 다시 연결</button></div>'
-   +'<div class="field"><label for="np">부모 비밀번호 바꾸기 (4자리)</label><input type="password" id="np" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="바꿀 때만 쓰세요"></div><button class="btn" id="ok">저장</button>',
+   +'<button class="btn" id="ok">저장</button>',
    function(w){bindPhoto('cp',ph);bindPhoto('dp',dp,null,1280);
     var dc=$('#dclr',w);
     if(dc)dc.addEventListener('click',function(){patchCfg({dictBg:''});toast('사전 배경을 지웠어요')});
     $('#ok',w).addEventListener('click',function(){
-     var np=$('#np',w).value;if(np&&!/^\d{4}$/.test(np)){toast('비밀번호는 숫자 4자리예요');return}
      var patch={wordsPerLevel:Math.max(1,Math.min(50,+$('#pl',w).value||10))};
-     if(np)patch.pin=np;
      var btn=this;btn.disabled=true;
      var fin=function(){patchCfg(patch);closeSheet();toast('저장했어요')};
      var ups=[];
