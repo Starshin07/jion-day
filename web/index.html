@@ -378,7 +378,7 @@ var TABS=[
  {k:'heart',n:'마음',i:'<path d="M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z"/>'}
 ];
 
-var S={cfg:{},tasks:[],checks:[],praise:[],words:[],books:[],folders:[],songs:[],reqs:[],moods:[],prep:[],draws:[],pet:{},sched:{},msg:{},ptasks:[],pchecks:[],goals:[],
+var S={cfg:{},tasks:[],checks:[],praise:[],words:[],books:[],folders:[],songs:[],reqs:[],moods:[],prep:[],draws:[],pet:{},sched:{},msg:{},msgs:[],ptasks:[],pchecks:[],goals:[],
  tab:'home',pad:false,cal:null,parent:false,loaded:{},wf:'all',bf:'all',wo:{},wq:'',ptWho:'both',ptDone:false,ptDaily:false,pcal:null,setup:false,dbErr:'',authErr:'',gp:'m',bp:'m',noDb:false,slow:false};
 var DB=null,ASSETS=null,Q={},rq=0;
 
@@ -468,7 +468,7 @@ var WLAST='';
 function syncWidget(){
   if(!DB||!S.loaded.tasks||!S.loaded.checks)return;
   var tc=todayCheck(),done=tc.done||[],now=new Date(),dow=now.getDay();
-  var msg=S.msg||{};
+  var msg=curMsg();
   var withMean=S.words.filter(function(x){return (x.meaning||'').trim()});
   var lastMean=withMean.slice().sort(function(a,b){return (a.createdAt||0)-(b.createdAt||0)}).pop();
   var lastPr=S.praise.slice().sort(function(a,b){return (a.at||a.createdAt||0)-(b.at||b.createdAt||0)}).pop();
@@ -479,7 +479,7 @@ function syncWidget(){
     wordN:withMean.length,
     wordLast:(lastMean&&String(lastMean.text||'').split('\n')[0])||'',
     tasks:activeTasks().slice(0,8).map(function(t){return {t:t.title,d:done.indexOf(t.id)>-1?1:0}}),
-    msg:(S.msg&&S.msg.text)||'',
+    msg:msg.text||'',
     sched:schedList(dow).slice(0,6).map(function(x){return {t:x.t,h:x.time||''}}),
     prep:((prepOf(today())||{}).items||[]).map(function(x){return x.t}),
     at:Date.now()};
@@ -868,23 +868,45 @@ function goalSheet(who,span){
      closeSheet();toast('목표를 넣었어요')})})}
 
 /* ---------- 엄마·아빠 메시지 ---------- */
+function msgKey(m){return (m.date||m.id||'')+' '+String(m.at||0)}
+function msgAll(){
+  var l=(S.msgs||[]).filter(function(m){return String(m.text||'').trim()});
+  var o=S.msg||{};
+  if(String(o.text||'').trim()&&!l.filter(function(m){return (m.date||m.id)===(o.date||'')}).length)
+    l=l.concat([{id:'',date:o.date||'',text:o.text,seen:o.seen,at:o.at||0,old:true}]);
+  return l.sort(function(a,b){return msgKey(a)<msgKey(b)?1:-1})}
+function curMsg(){return msgAll()[0]||{}}
+function msgOf(d){return (S.msgs||[]).filter(function(m){return (m.date||m.id)===d})[0]||null}
 function msgCard(){
-  var m=S.msg||{};
-  if(!m.text)return S.parent?'<div class="card stack" style="gap:10px"><h2>지온이에게 메시지</h2><p class="muted small" style="margin:0">보낸 메시지가 지온이 첫 화면에 크게 떠요.</p><button class="btn" data-act="msgNew">메시지 보내기</button></div>':'';
-  return '<div class="card msgcard stack" style="gap:10px"><div class="tl"><h2>💌 엄마·아빠가</h2><span class="small muted">'+esc(fmtDate(m.date||today()))+'</span></div>'
+  var m=curMsg(),t=today(),all=msgAll();
+  if(!m.text)return S.parent?'<div class="card stack" style="gap:10px"><h2>지온이에게 메시지</h2><p class="muted small" style="margin:0">보낸 메시지가 지온이 첫 화면에 크게 떠요. 날마다 새로 쓸 수 있어요.</p><button class="btn" data-act="msgNew">오늘 메시지 쓰기</button></div>':'';
+  var md=m.date||m.id||'',isToday=md===t;
+  var log=all.length>1?'<button class="btn alt" data-act="msgLog">메시지 모두 보기 '+all.length+'개</button>':'';
+  return '<div class="card msgcard stack" style="gap:10px"><div class="tl"><h2>💌 엄마·아빠가</h2><span class="small muted">'+(isToday?'오늘':esc(fmtDate(md)))+'</span></div>'
    +'<p class="msgtext">'+esc(m.text)+'</p>'
    +(S.parent
-     ? '<div class="row"><span class="small grow" style="color:'+(m.seen?'var(--book)':'var(--muted)')+'">'+(m.seen?'지온이가 읽었어요':'아직 안 읽었어요')+'</span><button class="btn alt" data-act="msgNew">고치기</button><button class="btn alt" data-act="msgClear">지우기</button></div>'
-     : (m.seen?'<p class="small muted" style="margin:0">읽었어요 ♥</p>':'<button class="btn" data-act="msgSeen">읽었어요!</button>'))
+     ? '<p class="small" style="margin:0;color:'+(m.seen?'var(--book)':'var(--muted)')+'">'+(m.seen?'지온이가 읽었어요':'아직 안 읽었어요')+'</p>'
+       +'<div class="row"><button class="btn grow" data-act="msgNew">'+(isToday?'오늘 메시지 고치기':'오늘 메시지 쓰기')+'</button>'+log+'</div>'
+     : (m.seen?'<p class="small muted" style="margin:0">읽었어요 ♥</p>':'<button class="btn" data-act="msgSeen">읽었어요!</button>')
+       +(log?'<div class="row">'+log+'</div>':''))
    +'</div>'}
 function msgSheet(){
-  var m=S.msg||{};
-  openSheet('지온이에게 메시지',
+  var m=msgOf(today())||{};
+  openSheet(m.text?'오늘 메시지 고치기':'오늘 메시지 쓰기',
    '<div class="field"><label for="mg">하고 싶은 말</label><textarea id="mg" rows="4" placeholder="예: 오늘도 씩씩하게 잘 다녀와! 사랑해 ♥">'+esc(m.text||'')+'</textarea></div>'
-   +'<p class="muted small" style="margin:0 0 10px">지온이 첫 화면과 패드 화면에 크게 떠요.</p><button class="btn" id="ok">보내기</button>',
+   +'<p class="muted small" style="margin:0 0 10px">'+esc(fmtDate(today()))+' 메시지로 저장돼요. 지난 메시지는 그대로 남아요.</p><button class="btn" id="ok">보내기</button>',
    function(w){$('#ok',w).addEventListener('click',function(){
      var t=$('#mg',w).value.trim();if(!t){toast('하고 싶은 말을 써 주세요');return}
-     setDoc('app/message',{text:t,date:today(),seen:false,at:Date.now()});closeSheet();toast('메시지를 보냈어요')})})}
+     setDoc('msgs/'+today(),{date:today(),text:t,seen:false,at:Date.now()});closeSheet();toast('메시지를 보냈어요')})})}
+function msgLog(){
+  var all=msgAll();
+  var body=all.map(function(m){
+    var d=m.date||m.id||'';
+    return '<div class="bubble"><div class="tl"><span class="small muted">'+esc(d===today()?'오늘':fmtDate(d))+(m.seen?' · 읽었어요 ♥':'')+'</span>'
+     +(S.parent&&!m.old?'<button class="px" data-act="msgDel" data-id="'+esc(d)+'" aria-label="지우기">✕</button>':'')+'</div>'
+     +'<p style="margin:4px 0 0;white-space:pre-wrap">'+esc(m.text)+'</p></div>'}).join('')
+   ||'<div class="empty">아직 메시지가 없어요.</div>';
+  openSheet('엄마·아빠 메시지',body)}
 
 /* ---------- 요일별 스케줄 ---------- */
 var DOW=['일','월','화','수','목','금','토'];
@@ -1356,8 +1378,12 @@ var A={
   if(v.length<6){toast('가족 코드를 확인해 주세요');return}
   lsSet('jion.fam',v);location.reload()},
  showFam:function(){openSheet('가족 코드','<p class="muted small">다른 기기에서 이 코드를 넣으면 같은 기록을 봐요.</p><p style="font-family:var(--font-display);font-size:26px;word-break:break-all">'+esc(lsGet('jion.fam'))+'</p><button class="btn alt" data-act="cfgReset">저장소 다시 연결하기</button>')},
- msgClear:function(){var m=S.msg||{};setDoc('app/message',{text:'',date:m.date||today(),seen:false,at:Date.now()});toast('메시지를 지웠어요')},
- msgSeen:function(){var n=Object.assign({},S.msg||{});delete n.id;n.seen=true;setDoc('app/message',n);toast('읽음 표시를 보냈어요')},
+ msgLog:function(){msgLog()},
+ msgDel:function(el){var d=el.getAttribute('data-id');confirmSheet(fmtDate(d)+' 메시지를 지울까요?',function(){delDoc('msgs/'+d);toast('메시지를 지웠어요');setTimeout(msgLog,200)})},
+ msgSeen:function(){var m=curMsg();if(!m.text)return;
+   if(m.old){var n=Object.assign({},S.msg||{});delete n.id;n.seen=true;setDoc('app/message',n)}
+   else setDoc('msgs/'+(m.date||m.id),{date:m.date||m.id,text:m.text,seen:true,at:m.at||Date.now()});
+   toast('읽음 표시를 보냈어요')},
  prepTog:function(el){var d=el.dataset.d,id=el.dataset.id,p=prepOf(d);if(!p)return;
   var done=(p.done||[]).slice(),i=done.indexOf(id);if(i>-1)done.splice(i,1);else done.push(id);
   var items=p.items||[];setDoc('prep/'+d,{date:d,items:items,done:done});
@@ -1612,7 +1638,7 @@ function fbStart(){
     subDoc('app/config','cfg');
     subCol('tasks','tasks');subCol('checks','checks');subCol('praise','praise');subCol('words','words');
     subCol('books','books');subCol('bookFolders','folders');subCol('songs','songs');subCol('requests','reqs');subCol('moods','moods');
-    subCol('prep','prep');subCol('draws','draws');subDoc('app/pet','pet');subDoc('app/schedule','sched');subDoc('app/message','msg');subCol('ptasks','ptasks');subCol('pchecks','pchecks');subCol('goals','goals');
+    subCol('prep','prep');subCol('draws','draws');subDoc('app/pet','pet');subDoc('app/schedule','sched');subDoc('app/message','msg');subCol('msgs','msgs');subCol('ptasks','ptasks');subCol('pchecks','pchecks');subCol('goals','goals');
     var iv=setInterval(function(){if(S.loaded.cfg&&S.loaded.tasks&&S.loaded.checks){clearTimeout(timer);clearInterval(iv);render()}},300)})}
 if(window.__FB)fbStart();else{window.addEventListener('fbready',fbStart);setTimeout(function(){if(!FB&&!S.setup){S.noDb=true;render()}},15000)}
 if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){})});
