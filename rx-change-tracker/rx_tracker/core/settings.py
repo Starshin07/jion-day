@@ -1,4 +1,4 @@
-"""현장에서 바꿀 수 있는 값. 시간과 보관 기간은 임시값이며 현장 확인이 필요하다."""
+"""현장에서 바꿀 수 있는 값. 보관 기간과 다시 알림 간격은 임시값이며 현장 확인이 필요하다."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -10,7 +10,7 @@ from .fsm import Status
 def _default_overdue_after() -> dict[Status, timedelta]:
     return {
         Status.REQUESTED: timedelta(minutes=5),
-        Status.NURSE_NOTIFIED: timedelta(minutes=10),
+        Status.NURSE_NOTIFIED: timedelta(minutes=5),
         Status.RX_CHANGED: timedelta(minutes=5),
         Status.REJECTED: timedelta(minutes=5),
     }
@@ -20,7 +20,7 @@ def _default_overdue_after() -> dict[Status, timedelta]:
 class Settings:
     current_user: str = ""
     staff: tuple[str, ...] = ()
-    exam_names: tuple[str, ...] = ("SPECTRALIS OCT",)
+    exam_names: tuple[str, ...] = ("SPECTRALIS OCT", "시야검사")
 
     overdue_after: Mapping[Status, timedelta] = field(default_factory=_default_overdue_after)
     repeat_alert_every: timedelta = timedelta(minutes=5)
