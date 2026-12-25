@@ -1,0 +1,41 @@
+name: 처방변경 추적 실행 파일 만들기
+
+on:
+  push:
+    paths:
+      - 'rx-change-tracker/**'
+      - '.github/workflows/rx-change-tracker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: rx-change-tracker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: 자동 점검
+        run: |
+          pip install --quiet pytest -r requirements.txt
+          python -X utf8 -m pytest -q --no-header
+
+      - name: 실행 파일 만들기
+        run: cmd /c "build_exe.bat < nul"
+
+      - name: 실행 파일 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: RxChangeTracker
+          path: rx-change-tracker/dist/
+          if-no-files-found: error
+          retention-days: 14
