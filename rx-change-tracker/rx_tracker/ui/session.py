@@ -30,8 +30,16 @@ class Session(QObject):
     said = Signal(Notice)
     station_changed = Signal()
 
-    def __init__(self, tickets: TicketService, catalog: CatalogService, station: Station) -> None:
+    def __init__(
+        self,
+        tickets: TicketService,
+        catalog: CatalogService,
+        station: Station,
+        practice: bool = False,
+    ) -> None:
         super().__init__()
+        self.practice = practice
+        self.trouble = ""  # 아미스 읽기가 멈췄을 때의 설명
         self.tickets = tickets
         self.catalog = catalog
         self.station = station
@@ -48,6 +56,15 @@ class Session(QObject):
         self.snapshot = None
         self.poll()
         self.station_changed.emit()
+
+    def set_trouble(self, text: str) -> None:
+        self.trouble = text
+        self.refreshed.emit()
+
+    def refresh(self) -> None:
+        """바뀐 것이 없어도 새로 받는다."""
+        self.snapshot = None
+        self.poll()
 
     def poll(self) -> None:
         known = self.snapshot.revision if self.snapshot else None

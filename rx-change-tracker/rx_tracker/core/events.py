@@ -8,7 +8,7 @@ from threading import Lock
 from typing import Any, TypeVar
 
 from .model import Alert, HistoryEntry, Ticket
-from .ports import AdapterHealth, AmisSignal
+from .ports import AmisSignal
 
 log = logging.getLogger(__name__)
 
@@ -60,12 +60,6 @@ class SignalNeedsConfirm:
 
 
 @dataclass(frozen=True, slots=True)
-class AdapterHealthChanged:
-    adapter: str
-    health: AdapterHealth
-
-
-@dataclass(frozen=True, slots=True)
 class MaintenanceFailed:
     """백업이나 오래된 자료 정리에 실패. 프로그램은 계속 돌고, 다음 차례에 다시 시도한다."""
 
@@ -77,7 +71,6 @@ Event = (
     | AlertRaised
     | CatalogChanged
     | SignalNeedsConfirm
-    | AdapterHealthChanged
     | MaintenanceFailed
 )
 E = TypeVar("E", bound=Event)

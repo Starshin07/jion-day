@@ -48,7 +48,6 @@ class MiniWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowTitle("처방변경 추적")
         self.setWindowIcon(app_icon())
-        self.setFixedSize(WIDTH, HEIGHT)
         self.menu = QMenu()  # 앱이 항목을 채운다
         self._session = session
         self._actions = actions
@@ -72,10 +71,15 @@ class MiniWindow(QWidget):
 
     def set_theme(self, theme: Theme) -> None:
         self._theme = theme
+        self.setFixedSize(self._px(WIDTH), self._px(HEIGHT))
         self.setStyleSheet(
-            style_sheet(theme) + "QPushButton { padding: 3px 7px; font-size: 13px; }"
+            style_sheet(theme)
+            + f"QPushButton {{ padding: 3px {self._px(7)}px; font-size: {self._px(13)}px; }}"
         )
         self.render_all()
+
+    def _px(self, size: float) -> int:
+        return round(size * self._theme.scale)
 
     # --- 그리기 --------------------------------------------------------------
 
@@ -117,7 +121,12 @@ class MiniWindow(QWidget):
     def _top(self) -> QHBoxLayout:
         line = QHBoxLayout()
         line.setSpacing(2)
-        line.addWidget(label(f"내 담당 {len(self._mine)}건", "section"))
+        if self._session.trouble:
+            line.addWidget(label("아미스 끊김", "note"))
+        elif self._session.practice:
+            line.addWidget(label("연습", "practice"))
+        else:
+            line.addWidget(label(f"내 담당 {len(self._mine)}건", "section"))
         line.addStretch(1)
         line.addWidget(button("문구", self._actions.phrases, "quiet"))
         line.addWidget(button("새 요청", self._actions.register, "quiet"))
@@ -141,12 +150,14 @@ class MiniWindow(QWidget):
         target = label("")
         target.setText(
             target.fontMetrics().elidedText(
-                texts.target(ticket.change), Qt.TextElideMode.ElideRight, 200
+                texts.target(ticket.change), Qt.TextElideMode.ElideRight, self._px(200)
             )
         )
         if eye:
-            what.addWidget(EyeGlyph(eye, self._theme, 40))
-            target.setStyleSheet(f"color: {self._theme.eye[eye]}; font-size: 19px; font-weight: 700;")
+            what.addWidget(EyeGlyph(eye, self._theme, self._px(40)))
+            target.setStyleSheet(
+                f"color: {self._theme.eye[eye]}; font-size: {self._px(19)}px; font-weight: 700;"
+            )
         what.addWidget(target)
         what.addStretch(1)
         what.addWidget(label(texts.patient(ticket), "strong"))
@@ -155,7 +166,7 @@ class MiniWindow(QWidget):
         exam = label("", "muted")
         exam.setText(
             exam.fontMetrics().elidedText(
-                ticket.change.exam_name, Qt.TextElideMode.ElideRight, WIDTH - 50
+                ticket.change.exam_name, Qt.TextElideMode.ElideRight, self._px(WIDTH - 50)
             )
         )
         self._outer.addWidget(exam)
@@ -225,7 +236,7 @@ class MiniWindow(QWidget):
         if x is not None and y is not None:
             screen = QGuiApplication.screenAt(QPoint(x, y)) or screen
         area = screen.availableGeometry()
-        right, bottom = area.right() - WIDTH + 1, area.bottom() - HEIGHT + 1
+        right, bottom = area.right() - self.width() + 1, area.bottom() - self.height() + 1
         if x is None or y is None:
             x, y = right - MARGIN, area.top() + MARGIN
         self.move(max(area.left(), min(x, right)), max(area.top(), min(y, bottom)))

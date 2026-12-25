@@ -5,10 +5,9 @@ import logging
 import os
 import sys
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QObject, QPoint, QTimer
+from PySide6.QtCore import QLockFile, QObject, QPoint, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -18,23 +17,30 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
 )
 
+from ..adapters import build
 from ..core.errors import TrackerError
-from ..core.events import MaintenanceFailed
-from ..core.model import Ticket
-from ..core.roles import ROLE_LABEL, Role
-from ..core.service import AlertView
-from ..core.settings import Settings
+from ..core.events import MaintenanceFailed, SignalNeedsConfirm
+from ..core.fsm import TRIGGER_LABEL
+from ..core.model import AlertKind, Ticket
+from ..core.ports import AdapterHealth, AmisSignal
+from ..core.roles import CAN_MANAGE_CATALOG, CAN_REQUEST, ROLE_LABEL, Role
+from ..core.service import AlertView, SignalResult
+from ..core.settings import SharedSettings
 from ..core.text import clean
 from ..engine import Engine, open_engine
 from . import texts
 from .actions import Actions
+from .amis_link import AmisLink
 from .board import Board
 from .dialogs import Dialog, NoticeDialog
+from .hotkey import COMBOS, Hotkey
 from .local_settings import LocalSettings
 from .mini import MiniWindow
+from .practice import Practice, erase
 from .session import Notice, Session
+from .settings_dialog import SettingsDialog
 from .sounds import SoundPlayer
-from .theme import DARK, THEMES, Theme, load_font
+from .theme import Theme, load_font
 from .widgets import app_icon, choice, label
 
 log = logging.getLogger(__name__)
@@ -81,17 +87,24 @@ class SetupDialog(Dialog):
 
 
 class Desk(QObject):
-    """자리 하나: 큰 창과 미니 창. practice 는 한 PC 에서 다른 역할을 함께 띄워 보는 연습용이다."""
+    """자리 하나: 큰 창과 미니 창."""
 
-    def __init__(self, app: "App", local: LocalSettings, practice: bool = False) -> None:
+    def __init__(self, app: "App", local: LocalSettings, practice: Practice | None = None) -> None:
         super().__init__()
         self.app = app
         self.local = local
         self.practice = practice
-        theme = THEMES.get(local.theme, DARK)
-        engine = app.engine
-        self.session = Session(engine.tickets, engine.catalog, local.station)
-        self.actions = Actions(self.session, app.settings.patient_no_digits, theme)
+        theme = local.look
+        engine = practice.engine if practice else app.engine
+        self.session = Session(
+            engine.tickets, engine.catalog, local.station, practice=practice is not None
+        )
+        self.link = AmisLink()
+        self.link.arrived.connect(self._signal)
+        self.link.health_changed.connect(self._health_changed)
+        self.hotkey = Hotkey(lambda: QTimer.singleShot(0, self._hotkey_pressed))
+        self.actions = Actions(self.session, theme, self.link.read_patient)
+        self._stop_asking = engine.bus.subscribe(SignalNeedsConfirm, self._ask)
         self.board = Board(self.session, self.actions, theme)
         self.mini = MiniWindow(self.session, self.actions, theme)
         self.mini.place(local.mini_x, local.mini_y)
@@ -108,6 +121,8 @@ class Desk(QObject):
         self._fill_menu()
         self.session.poll()
         self._title()
+        self._connect_amis()
+        self._use_hotkey()
 
     # --- 창 ------------------------------------------------------------------
 
@@ -118,6 +133,12 @@ class Desk(QObject):
     def start(self) -> None:
         if self.local.role == Role.EXAMINER:
             self.show_mini()
+        else:
+            self.show_board()
+
+    def show_again(self) -> None:
+        if self.mini.isVisible():
+            self.mini.raise_()
         else:
             self.show_board()
 
@@ -136,15 +157,19 @@ class Desk(QObject):
             self.mini.raise_()
 
     def _closing(self) -> None:
-        if self.practice:
+        if self.uses_mini:
+            self.show_mini()
+        elif self.practice:
             # 닫히는 중인 창을 바로 버리면 프로그램이 죽을 수 있어 한 박자 뒤에 치운다
             QTimer.singleShot(0, self._retire)
-        elif self.uses_mini:
-            self.show_mini()
         else:
             self.app.ask_quit()
 
     def close(self) -> None:
+        self._stop_asking()
+        self.hotkey.close()
+        self.link.close()
+        self.actions.close()
         self.board.may_close = True
         self.board.close()
         self.mini.close()
@@ -156,7 +181,7 @@ class Desk(QObject):
 
     def _title(self) -> None:
         role = ROLE_LABEL[self.session.station.role]
-        self.board.setWindowTitle(f"{NAME} - {role}" + (" (연습용 창)" if self.practice else ""))
+        self.board.setWindowTitle(f"{NAME} - {role}" + (" (연습)" if self.practice else ""))
 
     def _fill_menu(self) -> None:
         self.menu.clear()
@@ -165,12 +190,104 @@ class Desk(QObject):
         sound = self.menu.addAction("알림 소리", self._toggle_sound)
         sound.setCheckable(True)
         sound.setChecked(self.local.sound)
-        if not self.practice:
-            practice = self.menu.addMenu("연습용 창 하나 더 열기")
-            for role in (Role.EXAMINER, Role.RECEPTION, Role.NURSE):
-                practice.addAction(ROLE_LABEL[role], partial(self.app.open_practice, role))
-            self.menu.addSeparator()
+        self.menu.addAction("설정", self.open_settings)
+        self.menu.addSeparator()
+        if self.practice:
+            # 누르는 중인 메뉴를 바로 버리지 않게 한 박자 뒤에
+            self.menu.addAction("연습 끝내기").triggered.connect(
+                self.app.end_practice, Qt.ConnectionType.QueuedConnection
+            )
+        else:
+            self.menu.addAction("연습하기", self.app.open_practice)
             self.menu.addAction("프로그램 끝내기", self.app.ask_quit)
+
+    # --- 설정 ----------------------------------------------------------------
+
+    def open_settings(self) -> None:
+        tickets, station = self.session.tickets, self.session.station
+        shared = tickets.settings.shared if station.role in CAN_MANAGE_CATALOG else None
+        dialog = SettingsDialog(
+            self.local,
+            shared,
+            lambda kind: self.app.sounds.play([kind]),
+            self.actions.theme,
+            practice=self.practice is not None,
+        )
+        self.actions.open(dialog, lambda: self._settings_changed(dialog.local, dialog.shared, shared))
+
+    def _settings_changed(
+        self, local: LocalSettings, shared: SharedSettings | None, before: SharedSettings | None
+    ) -> None:
+        said = Notice("설정을 저장했습니다.")
+        if shared is not None and shared != before:
+            try:
+                self.session.tickets.change_settings(self.session.station, shared)
+            except TrackerError as error:
+                said = Notice(str(error), problem=True)
+        old = self.local
+        # 창이 떠 있는 사이 옮긴 미니 창 자리는 그대로 둔다
+        self._keep(replace(local, mini_x=old.mini_x, mini_y=old.mini_y))
+        if local.look != old.look:
+            self._show_look()
+        if local.amis != old.amis:
+            self._connect_amis()
+        self._fill_menu()
+        self.session.refresh()
+        self.session.said.emit(said)
+        if local.hotkey != old.hotkey:
+            self._use_hotkey()
+
+    def _show_look(self) -> None:
+        theme = self.local.look
+        self.actions.theme = theme
+        self.board.set_theme(theme)
+        self.mini.set_theme(theme)
+        self.mini.place(self.local.mini_x, self.local.mini_y)
+
+    # --- 아미스와 단축키 -----------------------------------------------------
+
+    def _connect_amis(self) -> None:
+        if self.practice:
+            self.link.use(self.practice.adapter(self.local.role))
+        else:
+            digits = self.session.tickets.settings.patient_no_digits
+            self.link.use(build(self.local.amis, QApplication.clipboard().text, digits))
+
+    def _signal(self, signal: AmisSignal) -> None:
+        try:
+            result = self.session.tickets.handle_signal(self.session.station, signal)
+        except TrackerError as error:
+            self.session.said.emit(Notice(str(error), problem=True))
+            return
+        if result == SignalResult.APPLIED:
+            self.session.poll()
+            same = [t for t in self.session.open_tickets if t.patient_no == signal.patient_no]
+            changed = max(same, key=lambda t: t.status_since, default=None)
+            name = TRIGGER_LABEL[signal.trigger]
+            self.session.said.emit(Notice(f"아미스에서 확인되어 '{name}'로 바꾸었습니다.", undo=changed))
+
+    def _ask(self, event: SignalNeedsConfirm) -> None:
+        if event.station_id == self.session.station.id:
+            self.actions.ask(event)
+
+    def _health_changed(self, health: AdapterHealth) -> None:
+        self.session.set_trouble("" if health.ok else health.message)
+        if health.ok:
+            self.session.said.emit(Notice("아미스를 다시 읽고 있습니다."))
+
+    def _use_hotkey(self) -> None:
+        if self.practice or self.hotkey.use(self.local.hotkey):
+            return
+        name = COMBOS[self.local.hotkey][0]
+        self.session.said.emit(
+            Notice(f"단축키 {name}을(를) 쓸 수 없습니다. 설정에서 다른 것을 골라 주세요.", problem=True)
+        )
+
+    def _hotkey_pressed(self) -> None:
+        if self.session.station.role in CAN_REQUEST:
+            self.actions.register()
+        else:
+            self.actions.phrases()
 
     # --- 바뀔 때 -------------------------------------------------------------
 
@@ -184,13 +301,13 @@ class Desk(QObject):
         self._keep(replace(self.local, role=station.role, user=station.user))
         self._title()
         self._fill_menu()
+        if self.practice:
+            self._connect_amis()
 
     def _toggle_theme(self) -> None:
-        theme = THEMES["light" if self.actions.theme.name == "dark" else "dark"]
-        self._keep(replace(self.local, theme=theme.name))
-        self.actions.theme = theme
-        self.board.set_theme(theme)
-        self.mini.set_theme(theme)
+        other = "light" if self.actions.theme.name == "dark" else "dark"
+        self._keep(replace(self.local, theme=other))
+        self._show_look()
 
     def _toggle_sound(self) -> None:
         self._keep(replace(self.local, sound=not self.local.sound))
@@ -210,10 +327,12 @@ class Desk(QObject):
 
 
 class App(QObject):
-    def __init__(self, engine: Engine, data_dir: Path, settings: Settings) -> None:
+    def __init__(self, engine: Engine, data_dir: Path) -> None:
         super().__init__()
         self.engine = engine
-        self.settings = settings
+        self.practice: Practice | None = None
+        self._practice_folder = data_dir / "practice"
+        erase(self._practice_folder)  # 연습 중에 꺼졌으면 남아 있다
         self.local_path = data_dir / "this-pc.json"
         self.sounds = SoundPlayer(data_dir / "sounds")
         self.desks: list[Desk] = []
@@ -248,33 +367,77 @@ class App(QObject):
             desk.show_board()
             desk.session.said.emit(Notice(text, problem=True))
 
-    def open_practice(self, role: Role) -> None:
-        first = self.desks[0].local
-        names = {Role.EXAMINER: "연습 검사자", Role.RECEPTION: "연습 접수", Role.NURSE: "연습 간호사"}
-        local = LocalSettings(
-            station_id=f"practice-{role}-{len(self.desks)}",
-            role=role,
-            user=names[role],
-            theme=first.theme,
-            sound=False,
-        )
-        desk = Desk(self, local, practice=True)
+    # --- 연습 ----------------------------------------------------------------
+
+    def open_practice(self) -> None:
+        if self.practice is None:
+            main = self.desks[0]
+            try:
+                practice = Practice(
+                    self._practice_folder, main.session.tickets.settings, main.local
+                )
+            except TrackerError as error:
+                self._warn(str(error))
+                return
+            self.practice = practice
+            practice.window.seat_wanted.connect(self.open_seat)
+            practice.window.skipped.connect(self._skip)
+            # 닫히는 중인 창을 바로 버리면 프로그램이 죽을 수 있어 한 박자 뒤에 치운다
+            practice.window.ended.connect(self.end_practice, Qt.ConnectionType.QueuedConnection)
+            practice.window.show()
+            self.open_seat(Role.EXAMINER)
+        self.practice.window.raise_()
+        self.practice.window.activateWindow()
+
+    def open_seat(self, role: Role) -> None:
+        """역할마다 창은 하나. 이미 열려 있으면 앞으로 가져온다."""
+        if self.practice is None:
+            return
+        local = self.practice.seat(role)
+        for desk in self.desks:
+            if desk.practice and desk.local.station_id == local.station_id:
+                desk.show_again()
+                return
+        desk = Desk(self, local, self.practice)
+        if self.desks[0].uses_mini:  # 진짜 미니 창을 가리지 않게 그 아래에 둔다
+            main = self.desks[0].mini
+            desk.mini.place(main.x(), main.y() + main.height() + 12)
         self.desks.append(desk)
-        desk.show_board()
+        desk.start()
+
+    def _skip(self, minutes: int) -> None:
+        if self.practice is None:
+            return
+        self.practice.clock.skip(minutes)
+        self._engine_tick()
+        for desk in self.desks:
+            if desk.practice:
+                desk.session.refresh()
+
+    def end_practice(self) -> None:
+        practice, self.practice = self.practice, None
+        if practice is None:
+            return
+        for desk in [desk for desk in self.desks if desk.practice]:
+            desk.close()
+            self.desks.remove(desk)
+        practice.close()
 
     # --- 시계 ----------------------------------------------------------------
 
     def _second(self) -> None:
         for desk in list(self.desks):
+            desk.link.check()
             desk.session.poll()
             desk.board.tick()
             desk.mini.tick()
 
     def _engine_tick(self) -> None:
-        try:
-            self.engine.tickets.tick()
-        except TrackerError as error:
-            self._warn(str(error))
+        for engine in (self.engine, *([self.practice.engine] if self.practice else [])):
+            try:
+                engine.tickets.tick()
+            except TrackerError as error:
+                self._warn(str(error))
 
     def _pulse(self) -> None:
         self._lit = not self._lit
@@ -286,7 +449,7 @@ class App(QObject):
 
     def toast(self, lines: list[str], desk: Desk) -> None:
         self._toast_desk = desk
-        self.tray.showMessage(NAME, "\n".join(lines[:3]), app_icon(), 8000)
+        self.tray.showMessage(NAME + (" (연습)" if desk.practice else ""), "\n".join(lines[:3]), app_icon(), 8000)
 
     def _toast_clicked(self) -> None:
         if self._toast_desk in self.desks and self._toast_desk is not None:
@@ -315,6 +478,7 @@ class App(QObject):
     def quit(self) -> None:
         for timer in self._timers:
             timer.stop()
+        self.end_practice()
         for desk in self.desks:
             desk.close()
         self.tray.hide()
@@ -337,7 +501,6 @@ def main() -> int:
     qt.setQuitOnLastWindowClosed(False)
     qt.setStyle("Fusion")
     qt.setFont(load_font())
-    settings = Settings()
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(data_dir / "running.lock"))
@@ -345,15 +508,15 @@ def main() -> int:
         if not lock.tryLock(100):
             QMessageBox.information(None, NAME, "이미 켜져 있습니다. 화면 오른쪽 아래 아이콘을 눌러 주세요.")
             return 0
-        engine = open_engine(data_dir, settings)
+        engine = open_engine(data_dir)
     except (OSError, TrackerError) as error:
         QMessageBox.critical(None, NAME, f"프로그램을 켤 수 없습니다.\n\n{error}")
         return 1
 
-    app = App(engine, data_dir, settings)
+    app = App(engine, data_dir)
     local = LocalSettings.load(app.local_path)
     if local.role is None or not local.user:
-        setup = SetupDialog(THEMES.get(local.theme, DARK))
+        setup = SetupDialog(local.look)
 
         def begin() -> None:
             chosen = replace(local, role=setup.role, user=clean(setup.user.text()))

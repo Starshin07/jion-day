@@ -65,6 +65,12 @@ class Repository(Protocol):
 
     def update_catalog_item(self, item: CatalogItem) -> None: ...
 
+    def delete_catalog_item(self, item_id: int) -> None: ...
+
+    def load_shared_settings(self) -> str | None: ...
+
+    def save_shared_settings(self, value: str) -> None: ...
+
     def delete_closed_before(self, cutoff: datetime) -> int: ...
 
     def backup(self, now: datetime, delete_before: datetime) -> None: ...
@@ -85,6 +91,7 @@ class PatientHint:
     patient_no: str | None = None
     patient_name: str | None = None
     exam_name: str | None = None
+    source: str = "아미스에 열린 환자"  # 어디서 읽었는지. 넣기 단추에 보인다
 
 
 @dataclass(frozen=True, slots=True)

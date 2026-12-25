@@ -1,9 +1,11 @@
 """현장에서 고치는 목록: 검사, 검사별 자주 쓰는 사유, 직원 이름, 문구 카드.
 
-지우는 기능은 없고 숨기기만 있다. 예전 기록에 남은 이름이 무엇이었는지 알 수 있어야 한다.
+검사, 사유, 직원은 지우지 않고 숨긴다. 예전 기록에 남은 이름이 무엇이었는지 알 수 있어야 한다.
+문구 카드는 기록에 남지 않으므로 지운다.
 티켓에는 이름이 글자로 저장되므로, 목록을 고쳐도 지난 기록은 바뀌지 않는다.
 """
 
+import re
 from dataclasses import replace
 
 from .errors import CatalogConflict, InvalidInput, NotAllowed
@@ -52,7 +54,7 @@ class CatalogService:
         self, station: Station, kind: CatalogKind, name: str, parent_id: int | None = None
     ) -> CatalogItem:
         _check_role(station, kind)
-        name = _checked_name(name)
+        name = _checked_name(name, kind)
         with self._repo.transaction():
             if (kind == CatalogKind.REASON) != (parent_id is not None):
                 raise InvalidInput("사유는 어느 검사의 사유인지 골라야 합니다.")
@@ -64,10 +66,10 @@ class CatalogService:
         return item
 
     def rename(self, station: Station, item_id: int, name: str) -> CatalogItem:
-        name = _checked_name(name)
         with self._repo.transaction():
             item = self._get(item_id)
             _check_role(station, item.kind)
+            name = _checked_name(name, item.kind)
             self._check_unique(item.kind, item.parent_id, name, except_id=item_id)
             item = replace(item, name=name)
             self._repo.update_catalog_item(item)
@@ -78,7 +80,18 @@ class CatalogService:
         with self._repo.transaction():
             item = replace(self._get(item_id), hidden=hidden)
             _check_role(station, item.kind)
+            if item.kind == CatalogKind.PHRASE:
+                raise InvalidInput("문구 카드는 숨기지 않고 지웁니다.")
             self._repo.update_catalog_item(item)
+        self._bus.publish(CatalogChanged())
+        return item
+
+    def remove(self, station: Station, item_id: int) -> CatalogItem:
+        with self._repo.transaction():
+            item = self._get(item_id)
+            if item.kind != CatalogKind.PHRASE:
+                raise InvalidInput("검사, 사유, 직원은 지우지 않고 숨깁니다.")
+            self._repo.delete_catalog_item(item_id)
         self._bus.publish(CatalogChanged())
         return item
 
@@ -119,8 +132,11 @@ def _check_role(station: Station, kind: CatalogKind) -> None:
         raise NotAllowed("목록은 검사실 접수대 PC에서만 고칠 수 있습니다.")
 
 
-def _checked_name(name: str) -> str:
+def _checked_name(name: str, kind: CatalogKind) -> str:
     name = clean(name)
     if not name:
         raise InvalidInput("이름을 적어 주세요.")
+    if kind == CatalogKind.PHRASE and re.search(r"[0-9]{8}", name):
+        # 카드는 모든 PC 에 계속 남으므로 환자 정보가 들어가면 안 된다
+        raise InvalidInput("환자 등록번호가 든 문구는 카드로 저장할 수 없습니다.")
     return name

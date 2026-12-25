@@ -22,6 +22,10 @@ def patient(ticket: Ticket) -> str:
     return mask_name(ticket.patient_name) or f"번호 …{ticket.patient_no[-4:]}"
 
 
+def patient_number(ticket: Ticket, full: bool) -> str:
+    return ticket.patient_no if full else f"****{ticket.patient_no[-4:]}"
+
+
 def target(change: RxChange) -> str:
     """바꾼 뒤의 모습만 짧게."""
     if change.kind == ChangeKind.EYE and change.eye_after:

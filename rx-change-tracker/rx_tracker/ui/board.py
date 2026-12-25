@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QPainter, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -95,6 +95,12 @@ class Snack(QFrame):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.hide)
         self.hide()
+        parent.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize and not self.isHidden():
+            self.place()
+        return super().eventFilter(watched, event)
 
     def say(self, notice: Notice, on_undo: Callable[[Ticket], object]) -> None:
         self.hide()  # 떠 있는 채로 내용을 바꾸면 새 단추의 크기가 잡히지 않아 눌리지 않는다
@@ -136,7 +142,6 @@ class Board(QMainWindow):
         self.may_close = False
         self.setWindowTitle("처방변경 추적")
         self.setWindowIcon(app_icon())
-        self.setMinimumSize(980, 520)
         self.resize(1240, 760)
         self._build()
         self.snack = Snack(self.centralWidget() or self)
@@ -148,6 +153,7 @@ class Board(QMainWindow):
 
     @property
     def _scale(self) -> float:
+        """검사자가 고른 글자 크기 위에, 간호사 화면은 한 단계 더 크게."""
         return 1.18 if self._session.station.role == Role.NURSE else 1.0
 
     def _build(self) -> None:
@@ -159,7 +165,8 @@ class Board(QMainWindow):
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        outer.addWidget(self._header())
+        header = self._header()
+        outer.addWidget(header)
 
         self._alert_area = QVBoxLayout()
         self._alert_area.setContentsMargins(20, 14, 20, 0)
@@ -177,6 +184,8 @@ class Board(QMainWindow):
         self._scroll.setWidget(holder)
         outer.addWidget(self._scroll, 1)
         self.setCentralWidget(page)
+        # 글자를 크게 하면 윗줄이 길어진다. 단추가 잘리지 않을 만큼은 넓게 둔다
+        self.setMinimumSize(max(980, header.sizeHint().width()), 520)
 
     def _header(self) -> QWidget:
         role = self._session.station.role
@@ -186,12 +195,15 @@ class Board(QMainWindow):
         line.setContentsMargins(20, 10, 14, 10)
         line.setSpacing(6)
         line.addWidget(label("처방변경 추적", "title"))
+        if self._session.practice:
+            line.addSpacing(8)
+            line.addWidget(label("연습", "practice"), 0, Qt.AlignmentFlag.AlignVCenter)
         line.addSpacing(14)
         self.tabs = QButtonGroup(self)
         for key, text in TABS[role]:
             tab = choice(text, "tab")
             tab.setProperty("key", key)
-            tab.setProperty("text", text)
+            tab.setProperty("name", text)  # "text" 는 단추에 보이는 글 자체라 쓸 수 없다
             self.tabs.addButton(tab)
             line.addWidget(tab)
         self.tabs.buttons()[0].setChecked(True)
@@ -316,12 +328,15 @@ class Board(QMainWindow):
         }
         for tab in self.tabs.buttons():
             count = counts.get(str(tab.property("key")))
-            text = str(tab.property("text"))
+            text = str(tab.property("name"))
             tab.setText(text if count is None else f"{text} {count}")
 
     def _render_alerts(self) -> None:
         clear_layout(self._alert_area)
         self._bars = []
+        if self._session.trouble:
+            text = f"아미스를 읽지 못하고 있습니다. {self._session.trouble} 바뀐 것은 단추로 직접 눌러 주세요."
+            self._alert_area.addWidget(label(text, "trouble", wrap=True))
         shown = self._session.alerts[:MAX_ALERT_BARS]
         for view in shown:
             ticket = view.ticket
@@ -350,7 +365,12 @@ class Board(QMainWindow):
                     keep[ticket.id] = old
                 else:
                     row = TicketRow(
-                        ticket, self._session, self._actions, self._theme, self._scale, mine
+                        ticket,
+                        self._session,
+                        self._actions,
+                        self._theme,
+                        self._scale * self._theme.scale,
+                        mine,
                     )
                     keep[ticket.id] = (fingerprint, row)
 
@@ -421,8 +441,6 @@ class Board(QMainWindow):
         super().resizeEvent(event)
         # 창 안쪽의 크기는 이 다음에 정해진다
         QTimer.singleShot(0, self._fit_rows)
-        if self.snack.isVisible():
-            self.snack.place()
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)

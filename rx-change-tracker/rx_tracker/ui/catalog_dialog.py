@@ -2,12 +2,10 @@
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QKeyEvent
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QVBoxLayout,
@@ -19,7 +17,7 @@ from ..core.model import CatalogItem, CatalogKind
 from ..core.roles import Station
 from .dialogs import Dialog
 from .theme import Theme
-from .widgets import Combo, button, choice, label, picked
+from .widgets import Combo, EnterLineEdit, button, choice, label, picked
 
 TABS = {
     CatalogKind.EXAM: "검사",
@@ -62,7 +60,7 @@ class CatalogDialog(Dialog):
         side = QVBoxLayout()
         self.up = button("위로", lambda: self._move(-1))
         self.down = button("아래로", lambda: self._move(1))
-        self.hide_or_show = button("숨기기", self._toggle_hidden)
+        self.hide_or_show = button("숨기기", self._hide_or_show)
         for widget in (self.up, self.down, self.hide_or_show):
             side.addWidget(widget)
         side.addStretch(1)
@@ -70,7 +68,7 @@ class CatalogDialog(Dialog):
         middle.addWidget(self.listing, 1)
         middle.addLayout(side)
 
-        self.edit = QLineEdit()
+        self.edit = EnterLineEdit()
         self.edit.returnPressed.connect(self._add)
         self.add = button("추가", self._add)
         self.rename = button("고른 것의 이름 바꾸기", self._rename)
@@ -83,9 +81,10 @@ class CatalogDialog(Dialog):
         self.body.addWidget(self.exam)
         self.body.addLayout(middle)
         self.body.addLayout(bottom)
-        self.body.addWidget(
-            label("숨긴 것은 고를 때 나오지 않습니다. 지난 기록의 이름은 바뀌지 않습니다.", "hint", True)
-        )
+        if kinds != (CatalogKind.PHRASE,):
+            self.body.addWidget(
+                label("숨긴 것은 고를 때 나오지 않습니다. 지난 기록의 이름은 바뀌지 않습니다.", "hint", True)
+            )
         self._show()
 
     @property
@@ -136,7 +135,10 @@ class CatalogDialog(Dialog):
         self.up.setEnabled(item is not None and row > 0)
         self.down.setEnabled(item is not None and row < len(self._items) - 1)
         self.hide_or_show.setEnabled(item is not None)
-        self.hide_or_show.setText("다시 보이기" if item and item.hidden else "숨기기")
+        if self.kind == CatalogKind.PHRASE:
+            self.hide_or_show.setText("지우기")
+        else:
+            self.hide_or_show.setText("다시 보이기" if item and item.hidden else "숨기기")
         self.rename.setEnabled(item is not None)
 
     def _run(self, command: Callable[[], CatalogItem | None], select: int | None = None) -> None:
@@ -166,9 +168,13 @@ class CatalogDialog(Dialog):
         if not self.problem.text():
             self.edit.clear()
 
-    def _toggle_hidden(self) -> None:
+    def _hide_or_show(self) -> None:
         item = self._selected
-        if item is not None:
+        if item is None:
+            return
+        if item.kind == CatalogKind.PHRASE:
+            self._run(lambda: self._catalog.remove(self._station, item.id))
+        else:
             self._run(
                 lambda: self._catalog.set_hidden(self._station, item.id, not item.hidden), item.id
             )
@@ -181,7 +187,3 @@ class CatalogDialog(Dialog):
         ids.insert(row + step, ids.pop(row))
         self._run(lambda: self._catalog.reorder(self._station, ids), item.id)
 
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.edit.hasFocus():
-            return  # 이름을 적던 중의 Enter 는 추가이지 닫기가 아니다
-        super().keyPressEvent(event)

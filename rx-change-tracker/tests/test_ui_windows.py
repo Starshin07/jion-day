@@ -1,8 +1,11 @@
 """실제 창을 (보이지 않는 화면에) 띄우고 단추를 눌러 본다."""
 
+import ctypes
 import os
 from collections.abc import Iterator
+from ctypes import wintypes
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
@@ -14,16 +17,21 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QWidget
 
+from rx_tracker.adapters.manual import ManualAdapter
 from rx_tracker.core.fsm import Status, Trigger
 from rx_tracker.core.model import CatalogKind, ChangeKind, Eye, RxChange, Ticket
+from rx_tracker.core.ports import AdapterHealth, AmisSignal, PatientHint, SignalHandler
 from rx_tracker.core.roles import Role
-from rx_tracker.core.settings import Settings
+from rx_tracker.core.settings import SharedSettings
 from rx_tracker.ui.app import App, Desk
 from rx_tracker.ui.catalog_dialog import CatalogDialog
 from rx_tracker.ui.dialogs import HandOverDialog, ReasonDialog
+from rx_tracker.ui.hotkey import Hotkey
 from rx_tracker.ui.local_settings import LocalSettings
 from rx_tracker.ui.phrases import MemoDialog, PhraseDialog
 from rx_tracker.ui.register import RegisterDialog
+from rx_tracker.ui.settings_dialog import SettingsDialog
+from rx_tracker.ui.signal_dialog import SignalDialog
 from rx_tracker.ui.theme import load_font
 
 NO = "12345678"
@@ -86,10 +94,11 @@ def qt() -> QApplication:
 @pytest.fixture
 def room(qt: QApplication, hospital: Hospital, tmp_path: Path) -> Iterator[Room]:
     QApplication.clipboard().clear()
-    app = App(hospital.engine, tmp_path, Settings())
+    app = App(hospital.engine, tmp_path)
     for timer in app._timers:
         timer.stop()  # 시간은 시험이 직접 흘려보낸다
     yield Room(hospital, app)
+    app.end_practice()
     for desk in app.desks:
         if desk.actions.dialog is not None:
             desk.actions.dialog.reject()
@@ -256,7 +265,7 @@ def test_phrase_cards_build_a_sentence_to_paste(room: Room) -> None:
     for card in ("처방변경", "우안", "처방확인"):
         press(dialog, card)
     assert dialog.text == "처방변경 우안 처방확인"
-    press(dialog, "하나 지우기")
+    press(dialog, "글 하나 지우기")
     press(dialog, "부탁드립니다")
     QTest.keyClick(dialog.pad.edit, Qt.Key.Key_Return)
     settle()
@@ -276,7 +285,7 @@ def test_phrase_card_goes_where_the_cursor_is(room: Room) -> None:
     dialog.pad.edit.setSelection(5, 2)
     press(dialog, "우안")
     assert dialog.text == "처방변경 우안 부탁드립니다"
-    press(dialog, "모두 지우기")
+    press(dialog, "글 모두 지우기")
     press(dialog, "복사")
     assert dialog.problem.text() == "복사할 문구가 없습니다."
 
@@ -298,7 +307,7 @@ def test_examiner_adds_a_card_and_uses_it_in_a_memo(room: Room) -> None:
     desk.actions.memo(ticket)
     dialog = desk.actions.dialog
     assert isinstance(dialog, MemoDialog)
-    press(dialog, "카드 고치기")
+    press(dialog, "순서, 이름 바꾸기")
     (editor,) = [w for w in QApplication.topLevelWidgets() if isinstance(w, CatalogDialog)]
     assert not buttons(editor, "직원")  # 검사자는 문구 카드만 고친다
     editor.edit.setText("산동 후 재검")
@@ -307,6 +316,69 @@ def test_examiner_adds_a_card_and_uses_it_in_a_memo(room: Room) -> None:
     press(dialog, "산동 후 재검")
     press(dialog, "메모 저장")
     assert only_ticket(room).memo == "산동 후 재검"
+
+
+def test_cards_are_added_one_after_another(room: Room) -> None:
+    desk = room.sit(Role.EXAMINER, "김검사")
+    desk.actions.phrases()
+    dialog = desk.actions.dialog
+    assert isinstance(dialog, PhraseDialog)
+    dialog.pad.put("처방변경")
+    press(dialog, "카드 추가")
+    for text in ("재촬영", "내일 오전"):
+        dialog.pad.new.insert(text)
+        QTest.keyClick(dialog.pad.new, Qt.Key.Key_Return)
+        settle()
+    assert dialog.isVisible()  # Enter 로 창이 닫히거나 복사되지 않는다
+    assert dialog.pad.new.hasFocus() and dialog.pad.new.text() == ""
+    dialog.pad.new.setText("우안")
+    press(dialog, "추가")
+    assert "이미" in dialog.pad.note.text() and dialog.pad.new.text() == "우안"
+    press(dialog, "추가 마침")
+    press(dialog, "내일 오전")
+    assert dialog.text == "처방변경 내일 오전"
+
+
+def test_cards_are_deleted_and_brought_back(room: Room) -> None:
+    desk = room.sit(Role.NURSE, "최간호")
+    desk.actions.phrases()
+    dialog = desk.actions.dialog
+    assert isinstance(dialog, PhraseDialog)
+    press(dialog, "카드 지우기")
+    press(dialog, "✕ 우안")
+    press(dialog, "✕ 취소")
+    assert dialog.text == ""  # 지우는 중에는 글에 들어가지 않는다
+    press(dialog, "방금 지운 '취소' 되살리기")
+    press(dialog, "지우기 마침")
+    assert not buttons(dialog, "우안") and buttons(dialog, "취소")
+    assert not dialog.pad.restore.isVisible()
+    names = {card.name for card in room.hospital.catalog.items(CatalogKind.PHRASE, None, True)}
+    assert "우안" not in names
+
+
+def test_card_deleted_on_another_pc_meanwhile(room: Room) -> None:
+    desk = room.sit(Role.EXAMINER, "김검사")
+    desk.actions.phrases()
+    dialog = desk.actions.dialog
+    assert isinstance(dialog, PhraseDialog)
+    press(dialog, "카드 지우기")
+    room.hospital.catalog.remove(LEE, room.hospital.catalog.items(CatalogKind.PHRASE)[0].id)
+    press(dialog, "✕ 처방변경")
+    assert dialog.pad.note.text() and not dialog.pad.restore.isVisible()
+    assert not buttons(dialog, "✕ 처방변경")
+
+
+def test_card_list_deletes_cards(room: Room) -> None:
+    desk = room.sit(Role.RECEPTION, "박접수")
+    press(desk.board, "목록 관리")
+    dialog = desk.actions.dialog
+    assert isinstance(dialog, CatalogDialog)
+    press(dialog, "문구 카드")
+    dialog.listing.setCurrentRow(0)
+    press(dialog, "지우기")
+    assert room.hospital.catalog.items(CatalogKind.PHRASE)[0].name == "우안"
+    press(dialog, "검사")
+    assert buttons(dialog, "숨기기") and not buttons(dialog, "지우기")
 
 
 # --- 한 건이 끝날 때까지 -----------------------------------------------------
@@ -542,21 +614,6 @@ def test_changing_role_and_person(room: Room) -> None:
     assert desk.session.station.user == "이검사"
 
 
-def test_practice_windows_open_and_close(room: Room) -> None:
-    desk = room.sit(Role.SOLO, "김검사")
-    room.app.open_practice(Role.RECEPTION)
-    other = room.app.desks[-1]
-    assert other.practice and other.board.isVisible()
-    room.hospital.request()
-    room.second(seconds=1)
-    assert "새 요청:" in shown_text(other.board)
-    other.board.close()
-    settle()
-    settle()
-    assert room.app.desks == [desk]
-    assert LocalSettings.load(room.app.local_path).role is None  # 연습용은 이 PC 설정에 남지 않는다
-
-
 def test_theme_switch_keeps_working(room: Room) -> None:
     desk = room.sit(Role.RECEPTION, "박접수")
     room.hospital.request()
@@ -657,3 +714,400 @@ def test_no_button_is_cut_off_at_any_width(room: Room, role: Role) -> None:
     desk.board.resize(1900, 700)
     settle()
     assert not any(row._compact for _, row in desk.board._rows.values())
+
+
+def test_tab_counts_do_not_pile_up(room: Room) -> None:
+    desk = room.sit(Role.RECEPTION, "박접수")
+    for n in range(3):
+        room.hospital.request(no=f"{n:08d}")
+        room.second(seconds=1)
+    assert [tab.text() for tab in desk.board.tabs.buttons()] == ["진행 중 3", "오늘 끝난 건"]
+
+
+# --- 설정 --------------------------------------------------------------------
+
+
+def settings_of(desk: Desk) -> SettingsDialog:
+    desk.open_settings()
+    settle()
+    dialog = desk.actions.dialog
+    assert isinstance(dialog, SettingsDialog)
+    return dialog
+
+
+def test_this_pc_settings_are_kept(room: Room) -> None:
+    desk = room.sit(Role.EXAMINER, "김검사")
+    room.hospital.request(no=NO)
+    small = desk.mini.width()
+    dialog = settings_of(desk)
+    assert not buttons(dialog, "모든 PC")  # 검사자는 다른 PC 의 설정을 바꾸지 못한다
+    press(dialog, "아주 크게")
+    press(dialog, "밝게")
+    dialog.short_number.setChecked(True)
+    dialog.amis.setCurrentIndex(1)
+    assert desk.mini.width() == small  # 저장하기 전에는 바뀌지 않는다
+    press(dialog, "저장")
+
+    assert desk.mini.width() > small
+    assert desk.board.new.sizeHint().height() > 35
+    desk.show_board()
+    room.second(seconds=1)
+    assert "****5678" in shown_text(desk.board) and NO not in shown_text(desk.board)
+    saved = LocalSettings.load(room.app.local_path)
+    assert (saved.scale, saved.theme, saved.full_number, saved.amis) == (1.3, "light", False, "manual")
+
+    QApplication.clipboard().setText(NO)
+    desk.actions.register()
+    assert not registration(desk).suggestion.isVisible()  # 직접 입력을 골랐다
+
+
+def test_closing_settings_changes_nothing(room: Room) -> None:
+    desk = room.sit(Role.RECEPTION, "박접수")
+    before = desk.local
+    dialog = settings_of(desk)
+    press(dialog, "아주 크게")
+    press(dialog, "모든 PC")
+    dialog.overdue.setCurrentIndex(0)
+    press(dialog, "닫기")
+    assert desk.local == before
+    assert room.hospital.tickets.settings.shared == SharedSettings()
+
+
+def test_reception_changes_settings_for_every_pc(room: Room) -> None:
+    examiner, desk = room.sit(Role.EXAMINER, "김검사"), room.sit(Role.RECEPTION, "박접수")
+    room.hospital.request()
+    room.second(minutes=3)
+    assert "지연" not in shown_text(examiner.mini)
+    dialog = settings_of(desk)
+    press(dialog, "모든 PC")
+    dialog.overdue.setCurrentIndex(dialog.overdue.findData(3))
+    dialog.template.setText("{검사} 바꿔 주세요")
+    press(dialog, "저장")
+    assert "{등록번호}, {변경}" in dialog.problem.text()
+    press(dialog, "처음 문구로")
+    dialog.template.end(False)
+    press(dialog, "사유")
+    assert dialog.preview.text().endswith("좌안 촬영 불가")
+    press(dialog, "저장")
+    room.second(seconds=1)
+    assert room.hospital.tickets.settings.shared.overdue_minutes == 3
+    assert "지연" in shown_text(desk.board)
+
+
+def test_screen_reading_cannot_be_chosen_yet(room: Room) -> None:
+    dialog = settings_of(room.sit(Role.EXAMINER, "김검사"))
+    model = dialog.amis.model()
+    texts = [dialog.amis.itemText(n) for n in range(dialog.amis.count())]
+    assert texts[2] == "화면 읽기 (준비 중)"
+    usable = [bool(model.flags(model.index(n, 0)) & Qt.ItemFlag.ItemIsEnabled) for n in range(3)]
+    assert usable == [True, True, False]
+
+
+class FakeKeys:
+    """윈도우 대신. taken 은 다른 프로그램이 이미 쓰는 글쇠."""
+
+    def __init__(self, taken: int = 0) -> None:
+        self.taken = taken
+        self.held: list[int] = []
+
+    def register(self, modifiers: int, key: int) -> bool:
+        if key == self.taken:
+            return False
+        self.held.append(key)
+        return True
+
+    def unregister(self) -> None:
+        self.held.pop()
+
+
+def windows_message(number: int, which: int) -> wintypes.MSG:
+    message = wintypes.MSG()
+    message.message, message.wParam = number, which
+    return message
+
+
+def test_hotkey_opens_a_request(room: Room) -> None:
+    desk = room.sit(Role.EXAMINER, "김검사")
+    keys = FakeKeys()
+    desk.hotkey = Hotkey(desk._hotkey_pressed, keys)
+    dialog = settings_of(desk)
+    dialog.hotkey.setCurrentIndex(1)
+    press(dialog, "저장")
+    assert keys.held == [0x4E]
+
+    def send(kind: bytes, number: int, which: int) -> bool:
+        message = windows_message(number, which)
+        return desk.hotkey.nativeEventFilter(kind, ctypes.addressof(message))[0]
+
+    assert not send(b"windows_generic_MSG", 0x0100, 1)  # 다른 자판 입력은 건드리지 않는다
+    assert not send(b"windows_generic_MSG", 0x0312, 7)
+    assert not send(b"xcb_generic_event_t", 0x0312, 1)
+    assert desk.actions.dialog is None
+    assert send(b"windows_generic_MSG", 0x0312, 1)
+    registration(desk).reject()
+    desk.close()
+    assert keys.held == []
+
+
+def test_hotkey_taken_by_another_program_is_told(room: Room) -> None:
+    desk = room.sit(Role.RECEPTION, "박접수")
+    desk.hotkey = Hotkey(desk._hotkey_pressed, FakeKeys(taken=0x4E))
+    dialog = settings_of(desk)
+    dialog.hotkey.setCurrentIndex(1)
+    press(dialog, "저장")
+    assert "Ctrl + Alt + N을(를) 쓸 수 없습니다" in shown_text(desk.board)
+
+
+# --- 연습과 아미스 -----------------------------------------------------------
+
+
+class Drill:
+    """연습을 켜고 가짜 아미스에서 환자 하나를 등록한 상태."""
+
+    def __init__(self, room: Room) -> None:
+        self.room = room
+        self.main = room.sit(Role.SOLO, "김검사")
+        room.app.open_practice()
+        settle()
+        assert room.app.practice is not None
+        self.practice = room.app.practice
+        self.amis = self.practice.window
+        self.examiner = room.app.desks[-1]
+
+    def register(self, eye: Eye = Eye.OD) -> None:
+        self.examiner.actions.register()
+        dialog = registration(self.examiner)
+        assert dialog.number.text() == ""
+        press(dialog, "아미스에 열린 환자 가*습 99000001 SPECTRALIS OCT 넣기")
+        QTest.mouseClick(dialog.eye_buttons[eye], Qt.MouseButton.LeftButton)
+        press(dialog, "매체 혼탁")
+        press(dialog, "등록")
+
+    @property
+    def status(self) -> Status:
+        (ticket,) = self.practice.engine.repository.list_open()
+        return ticket.status
+
+    @property
+    def asked(self) -> SignalDialog | None:
+        dialog = self.examiner.actions.dialog
+        assert dialog is None or isinstance(dialog, SignalDialog)
+        return dialog
+
+
+@pytest.fixture
+def drill(room: Room) -> Drill:
+    return Drill(room)
+
+
+def test_practice_from_request_to_change(drill: Drill) -> None:
+    drill.register()
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is None  # 아직 바뀌지 않았다
+    press(drill.amis, "우안(OD)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    dialog = drill.asked
+    assert dialog is not None and "연습" in dialog.windowTitle()
+    assert "처방이 바뀐 것 같습니다" in shown_text(dialog)
+    assert drill.status == Status.REQUESTED  # 묻기만 하고 바꾸지 않는다
+    press(dialog, "처방 완료")
+    assert drill.status == Status.RX_CHANGED
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is None
+
+
+def test_not_yet_is_not_asked_again(drill: Drill) -> None:
+    drill.register()
+    press(drill.amis, "우안(OD)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is not None
+    press(drill.asked, "아직 아님")
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is None and drill.status == Status.REQUESTED
+
+
+def test_wrong_eye_cannot_be_completed_from_the_question(drill: Drill) -> None:
+    drill.register(Eye.OD)
+    press(drill.amis, "좌안(OS)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    dialog = drill.asked
+    assert dialog is not None
+    assert "요청은 우안(OD)인데 아미스에는 좌안(OS)으로 보입니다" in shown_text(dialog)
+    assert not buttons(dialog, "처방 완료")
+    press(dialog, "확인")
+    assert drill.status == Status.REQUESTED
+
+
+def test_doubts_are_shown(drill: Drill) -> None:
+    drill.register()
+    drill.amis.keep_original.setChecked(True)
+    drill.amis.yesterday.setChecked(True)
+    press(drill.amis, "우안(OD)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is not None
+    text = shown_text(drill.asked)
+    assert "다른 날짜의 처방입니다" in text and "기존 처방이 아직 남아 있습니다" in text
+
+
+def test_automatic_change_only_when_everything_is_sure(drill: Drill) -> None:
+    drill.practice.engine.tickets.change_settings(DESK, SharedSettings(auto_apply_signals=True))
+    drill.register()
+    drill.amis.blurry.setChecked(True)
+    press(drill.amis, "우안(OD)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is not None and drill.status == Status.REQUESTED
+    press(drill.asked, "아직 아님")
+    drill.amis.blurry.setChecked(False)
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is None and drill.status == Status.RX_CHANGED
+    drill.examiner.show_board()
+    settle()
+    press(drill.examiner.board, "되돌리기")
+    assert drill.status == Status.REQUESTED
+
+
+def test_question_waits_for_the_open_window(drill: Drill) -> None:
+    drill.register()
+    drill.examiner.actions.phrases()
+    press(drill.amis, "우안(OD)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    writing = drill.examiner.actions.dialog
+    assert isinstance(writing, PhraseDialog)
+    press(writing, "닫기")
+    settle()
+    assert drill.asked is not None
+
+
+def test_question_is_dropped_when_someone_already_did_it(drill: Drill) -> None:
+    drill.register()
+    drill.examiner.actions.phrases()
+    press(drill.amis, "우안(OD)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    (ticket,) = drill.practice.engine.repository.list_open()
+    drill.practice.engine.tickets.move(DESK, ticket.id, ticket.version, Trigger.CONFIRM_RX)
+    writing = drill.examiner.actions.dialog
+    assert writing is not None
+    press(writing, "닫기")
+    settle()
+    assert drill.asked is None
+
+
+def test_lost_amis_is_told_and_buttons_still_work(drill: Drill) -> None:
+    drill.register()
+    drill.amis.lost.setChecked(True)
+    drill.room.second(seconds=1)
+    drill.examiner.show_board()
+    settle()
+    assert "아미스를 읽지 못하고 있습니다" in shown_text(drill.examiner.board)
+    press(drill.examiner.board, "처방 완료")
+    confirm = drill.examiner.actions.dialog
+    assert confirm is not None
+    press(confirm, "처방 완료")
+    assert drill.status == Status.RX_CHANGED
+    drill.amis.lost.setChecked(False)
+    drill.room.second(seconds=1)
+    assert "아미스를 읽지 못하고 있습니다" not in shown_text(drill.examiner.board)
+    assert "아미스를 다시 읽고 있습니다." in shown_text(drill.examiner.board)
+
+
+def test_practice_never_touches_real_data(drill: Drill, tmp_path: Path) -> None:
+    drill.register()
+    press(drill.amis, "검사실 접수대")
+    reception = drill.room.app.desks[-1]
+    assert "새 요청:" in shown_text(reception.board) and "연습" in shown_text(reception.board)
+    press(drill.amis, "검사실 접수대")
+    assert len(drill.room.app.desks) == 3  # 역할마다 하나만
+    press(drill.amis, "시간 5분 보내기")
+    assert "5분 지연:" in shown_text(reception.board)
+
+    assert drill.room.hospital.engine.repository.list_open() == []
+    assert "연습" not in shown_text(drill.main.board)
+    reception.board.close()
+    settle()
+    assert len(drill.room.app.desks) == 2
+    drill.amis.close()
+    settle()
+    assert drill.room.app.desks == [drill.main] and drill.room.app.practice is None
+    assert not (tmp_path / "practice").exists()
+    assert LocalSettings.load(drill.room.app.local_path).role is None
+
+    drill.room.app.open_practice()  # 다시 켜면 처음부터
+    assert drill.room.app.practice is not None
+    assert drill.room.app.practice.engine.repository.list_open() == []
+
+
+def test_practice_can_be_ended_with_a_window_open(drill: Drill) -> None:
+    drill.register()
+    drill.examiner.actions.register()
+    (end,) = [a for a in drill.examiner.menu.actions() if a.text() == "연습 끝내기"]
+    end.trigger()
+    settle()
+    assert drill.room.app.desks == [drill.main]
+    drill.room.second(seconds=1)
+
+
+class BrokenAdapter(ManualAdapter):
+    def __init__(self, where: str) -> None:
+        self.where = where
+
+    def start(self, on_signal: SignalHandler) -> None:
+        if self.where == "start":
+            raise RuntimeError
+
+    def health(self) -> AdapterHealth:
+        if self.where == "health":
+            raise RuntimeError
+        return AdapterHealth(ok=True)
+
+    def read_patient(self) -> PatientHint | None:
+        raise RuntimeError
+
+    def stop(self) -> None:
+        raise RuntimeError
+
+
+@pytest.mark.parametrize("where", ["start", "health", "read"])
+def test_broken_adapter_does_not_stop_the_program(room: Room, where: str) -> None:
+    desk = room.sit(Role.EXAMINER, "김검사")
+    desk.show_board()
+    desk.link.use(BrokenAdapter(where))
+    room.second(seconds=1)
+    assert ("연결 부품에 문제가" in shown_text(desk.board)) == (where != "read")
+    desk.actions.register()
+    assert not registration(desk).suggestion.isVisible()
+
+
+def test_signal_from_another_thread_reaches_the_screen(room: Room) -> None:
+    """화면을 읽는 부품은 따로 도는 흐름에서 신호를 보낸다."""
+    desk = room.sit(Role.EXAMINER, "김검사")
+    room.hospital.request(no=NO)
+    signal = AmisSignal(Trigger.CONFIRM_RX, "screen", 0.99, NO, "SPECTRALIS OCT", Eye.OD)
+    worker = Thread(target=lambda: desk.link.arrived.emit(signal))
+    worker.start()
+    worker.join()
+    assert desk.actions.dialog is None
+    settle()
+    assert isinstance(desk.actions.dialog, SignalDialog)
+
+
+def test_two_possible_requests_must_be_chosen(room: Room) -> None:
+    desk = room.sit(Role.EXAMINER, "김검사")
+    first = room.hospital.request(no=NO)
+    room.hospital.tickets.create(KIM, NO, "", RxChange("시야검사", ChangeKind.EYE, "사유", Eye.OU, Eye.OD))
+    desk.link.arrived.emit(AmisSignal(Trigger.CONFIRM_RX, "screen", 0.99, NO))
+    dialog = desk.actions.dialog
+    assert isinstance(dialog, SignalDialog)
+    press(dialog, "처방 완료")
+    assert dialog.problem.text() == "어느 요청인지 골라 주세요."
+    chosen = [b for b in dialog._group.buttons() if "SPECTRALIS OCT" in b.text()][0]
+    QTest.mouseClick(chosen, Qt.MouseButton.LeftButton)
+    press(dialog, "처방 완료")
+    now = room.hospital.engine.repository.get(first.id)
+    assert now is not None and now.status == Status.RX_CHANGED
+
+
+def test_nurse_pc_ignores_signals_it_cannot_act_on(room: Room) -> None:
+    desk = room.sit(Role.NURSE, "최간호")
+    room.hospital.request(no=NO)
+    desk.link.arrived.emit(AmisSignal(Trigger.COMPLETE, "screen", 0.99, NO))
+    assert desk.actions.dialog is None

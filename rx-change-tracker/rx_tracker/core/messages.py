@@ -2,7 +2,14 @@
 
 import re
 
+from .errors import InvalidInput
 from .model import EYE_LABEL, ChangeKind, RxChange, Ticket
+DEFAULT_TEMPLATE = (
+    "[{제목}] {등록번호} {이름} / {검사} / {변경} / 사유: {사유} / 검사자: {검사자} ({시각})"
+)
+SLOTS = ("제목", "등록번호", "이름", "검사", "변경", "사유", "검사자", "시각")
+# 이것이 빠지면 누구의 무엇을 바꿔 달라는 것인지 알 수 없다
+REQUIRED_SLOTS = ("등록번호", "검사", "변경")
 
 
 def describe_change(change: RxChange) -> str:
@@ -22,15 +29,25 @@ def compose_request(ticket: Ticket, template: str, rerequest_reason: str | None 
     if rerequest_reason:
         reason = f"{reason} (재요청: {rerequest_reason})"
     values = {
-        "title": "처방변경 요청" if rerequest_reason is None else "처방변경 재요청",
-        "patient_no": ticket.patient_no,
-        "patient_name": ticket.patient_name,
-        "exam_name": ticket.change.exam_name,
-        "change": describe_change(ticket.change),
-        "reason": reason,
-        "owner": ticket.owner,
-        "time": (ticket.message_copied_at or ticket.created_at).strftime("%H:%M"),
+        "제목": "처방변경 요청" if rerequest_reason is None else "처방변경 재요청",
+        "등록번호": ticket.patient_no,
+        "이름": ticket.patient_name,
+        "검사": ticket.change.exam_name,
+        "변경": describe_change(ticket.change),
+        "사유": reason,
+        "검사자": ticket.owner,
+        "시각": (ticket.message_copied_at or ticket.created_at).strftime("%H:%M"),
     }
-    # 현장에서 고친 문구에 모르는 {칸}이 있어도 멈추지 않고 그대로 둔다
     text = re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), template)
     return " ".join(text.split())
+
+
+def check_template(template: str) -> None:
+    used = re.findall(r"\{(.*?)\}", template)
+    missing = [slot for slot in REQUIRED_SLOTS if slot not in used]
+    if missing:
+        names = ", ".join(f"{{{slot}}}" for slot in missing)
+        raise InvalidInput(f"문구에 {names} 칸이 있어야 합니다.")
+    unknown = [slot for slot in used if slot not in SLOTS]
+    if unknown:
+        raise InvalidInput(f"{{{unknown[0]}}} 은(는) 쓸 수 없는 칸입니다.")

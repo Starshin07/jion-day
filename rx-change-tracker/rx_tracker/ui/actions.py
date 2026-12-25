@@ -6,12 +6,14 @@
 from collections.abc import Callable
 from functools import partial
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QGuiApplication
 
 from ..core.errors import TrackerError
+from ..core.events import SignalNeedsConfirm
 from ..core.fsm import STATUS_LABEL, TRIGGER_LABEL, Status, Trigger, find_transition
 from ..core.model import PATIENT_STATE_LABEL, PatientState, Ticket
+from ..core.ports import PatientHint
 from .catalog_dialog import CatalogDialog
 from .dialogs import (
     ConfirmDialog,
@@ -23,6 +25,7 @@ from .dialogs import (
 from .phrases import MemoDialog, PhraseDialog
 from .register import RegisterDialog
 from .session import Notice, Session
+from .signal_dialog import SignalDialog
 from .theme import Theme
 
 REASON_PRESETS: dict[Trigger, tuple[str, ...]] = {
@@ -32,15 +35,22 @@ REASON_PRESETS: dict[Trigger, tuple[str, ...]] = {
 
 
 class Actions(QObject):
-    def __init__(self, session: Session, digits: int, theme: Theme) -> None:
+    def __init__(
+        self, session: Session, theme: Theme, read_patient: Callable[[], PatientHint | None]
+    ) -> None:
         super().__init__()
         self.session = session
         self.theme = theme
-        self._digits = digits
+        self._read_patient = read_patient
+        self._digits = session.tickets.settings.patient_no_digits
         self.dialog: Dialog | None = None
+        self._waiting: list[SignalNeedsConfirm] = []
 
-    def _open(self, dialog: Dialog, accepted: Callable[[], object]) -> None:
-        """한 번에 하나만 연다. 같은 단추를 두 번 눌러도 창이 겹치지 않는다."""
+    def open(self, dialog: Dialog, accepted: Callable[[], object], quietly: bool = False) -> None:
+        """한 번에 하나만 연다. 같은 단추를 두 번 눌러도 창이 겹치지 않는다.
+
+        quietly 면 하던 일의 자판 입력을 빼앗지 않는다.
+        """
         if self.dialog is not None:
             self.dialog.raise_()
             self.dialog.activateWindow()
@@ -49,23 +59,63 @@ class Actions(QObject):
         self.dialog = dialog
         dialog.accepted.connect(accepted)
         dialog.finished.connect(lambda: self._closed())
+        if self.session.practice:
+            dialog.setWindowTitle(f"{dialog.windowTitle()} (연습)")
         dialog.show()
-        dialog.activateWindow()
+        if not quietly:
+            dialog.activateWindow()
+
+    def close(self) -> None:
+        self._waiting.clear()
+        if self.dialog is not None:
+            self.dialog.reject()
 
     def _closed(self) -> None:
         self.dialog = None
+        QTimer.singleShot(0, self._ask_next)
+
+    # --- 아미스에서 읽은 것 --------------------------------------------------
+
+    def ask(self, event: SignalNeedsConfirm) -> None:
+        """다른 창이 떠 있으면 그것이 닫힌 뒤에 묻는다."""
+        self._waiting.append(event)
+        self._ask_next()
+
+    def _ask_next(self) -> None:
+        while self._waiting and self.dialog is None:
+            event = self._waiting.pop(0)
+            self.session.poll()
+            now = {ticket.id: ticket for ticket in self.session.open_tickets}
+            # 기다리는 사이 바뀐 것은 빼고 묻는다. 내용이 달라졌으면 읽은 것과 맞는지 다시 봐야 한다
+            candidates = [t for t in event.candidates if now.get(t.id) == t]
+            if not candidates:
+                continue
+            dialog = SignalDialog(event.signal, candidates, event.concerns, self.theme)
+            self.open(dialog, partial(self._answered, dialog, event.signal.trigger), quietly=True)
+
+    def _answered(self, dialog: SignalDialog, trigger: Trigger) -> None:
+        ticket = dialog.chosen
+        if ticket is None or dialog.wrong_eye:
+            return
+        if trigger in (Trigger.CONFIRM_RX, Trigger.NOTIFY_NURSE):
+            self._move(ticket, trigger)
+        else:
+            # 사유가 필요한 것은 이 창이 닫힌 뒤 평소의 창으로 묻는다
+            QTimer.singleShot(0, partial(self.move, ticket, trigger))
 
     # --- 등록 ----------------------------------------------------------------
 
     def register(self) -> None:
-        dialog = RegisterDialog(self.session.catalog, self._digits, self.theme)
+        dialog = RegisterDialog(
+            self.session.catalog, self._digits, self.theme, hint=self._read_patient()
+        )
 
         def create() -> Ticket:
             return self.session.tickets.create(
                 self.session.station, dialog.number.text(), dialog.name.text(), dialog.change
             )
 
-        self._open(dialog, lambda: self.session.act(create, "등록했습니다."))
+        self.open(dialog, lambda: self.session.act(create, "등록했습니다."))
 
     def edit(self, ticket: Ticket) -> None:
         dialog = RegisterDialog(self.session.catalog, self._digits, self.theme, editing=ticket)
@@ -75,7 +125,7 @@ class Actions(QObject):
                 self.session.station, ticket.id, ticket.version, dialog.change
             )
 
-        self._open(dialog, lambda: self.session.act(edit, "내용을 고쳤습니다."))
+        self.open(dialog, lambda: self.session.act(edit, "내용을 고쳤습니다."))
 
     # --- 상태 이동 -----------------------------------------------------------
 
@@ -85,10 +135,10 @@ class Actions(QObject):
             self._move(ticket, trigger)
         elif trigger == Trigger.CONFIRM_RX:
             confirm = ConfirmDialog(ticket, name, "이대로 처방이 바뀌었나요?", self.theme)
-            self._open(confirm, partial(self._move, ticket, trigger))
+            self.open(confirm, partial(self._move, ticket, trigger))
         elif trigger == Trigger.COMPLETE:
             confirm = ConfirmDialog(ticket, name, "이 환자, 이 눈이 맞나요?", self.theme)
-            self._open(confirm, partial(self._move, ticket, trigger))
+            self.open(confirm, partial(self._move, ticket, trigger))
         else:
             step = find_transition(ticket.status, trigger)
             warning = ""
@@ -108,7 +158,7 @@ class Actions(QObject):
                 warning,
                 required=step is None or step.needs_reason,
             )
-            self._open(dialog, lambda: self._move(ticket, trigger, dialog.reason))
+            self.open(dialog, lambda: self._move(ticket, trigger, dialog.reason))
 
     def _move(self, ticket: Ticket, trigger: Trigger, reason: str = "") -> None:
         step = find_transition(ticket.status, trigger)
@@ -162,7 +212,7 @@ class Actions(QObject):
                 self.session.station, ticket.id, ticket.version, dialog.new_owner
             )
 
-        self._open(
+        self.open(
             dialog,
             lambda: self.session.act(hand_over, f"담당자를 {dialog.new_owner}님으로 바꿨습니다."),
         )
@@ -175,7 +225,7 @@ class Actions(QObject):
                 self.session.station, ticket.id, ticket.version, dialog.memo
             )
 
-        self._open(dialog, lambda: self.session.act(save, "메모를 저장했습니다."))
+        self.open(dialog, lambda: self.session.act(save, "메모를 저장했습니다."))
 
     def phrases(self, ticket: Ticket | None = None) -> None:
         dialog = PhraseDialog(self.session.catalog, self.session.station, self.theme, ticket)
@@ -184,7 +234,7 @@ class Actions(QObject):
             QGuiApplication.clipboard().setText(dialog.text)
             self.session.said.emit(Notice("문구를 복사했습니다. 쓸 곳에 붙여 넣으세요."))
 
-        self._open(dialog, copy)
+        self.open(dialog, copy)
 
     def history(self, ticket: Ticket) -> None:
         try:
@@ -192,9 +242,9 @@ class Actions(QObject):
         except TrackerError as error:
             self.session.said.emit(Notice(str(error), problem=True))
             return
-        self._open(HistoryDialog(ticket, entries, self.theme), lambda: None)
+        self.open(HistoryDialog(ticket, entries, self.theme), lambda: None)
 
     def catalog(self) -> None:
-        self._open(
+        self.open(
             CatalogDialog(self.session.catalog, self.session.station, self.theme), lambda: None
         )

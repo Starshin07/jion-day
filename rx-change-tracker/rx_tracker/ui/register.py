@@ -4,7 +4,7 @@ import re
 from functools import partial
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -26,6 +26,7 @@ from ..core.model import (
     RxChange,
     Ticket,
 )
+from ..core.ports import PatientHint
 from ..core.text import clean, match_key
 from . import texts
 from .dialogs import Dialog
@@ -51,7 +52,7 @@ class EyeButton(QPushButton):
         self.setAccessibleName(EYE_LABEL[eye])
 
     def sizeHint(self) -> QSize:
-        return QSize(180, 88)
+        return QSize(round(180 * self._theme.scale), round(88 * self._theme.scale))
 
     def paintEvent(self, event: QPaintEvent) -> None:
         theme = self._theme
@@ -67,15 +68,16 @@ class EyeButton(QPushButton):
             painter.setPen(QPen(QColor(theme.text), 1, Qt.PenStyle.DotLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(6, 6, -6, -6), 4, 4)
+        size = theme.scale
         middle = self.width() / 2
-        paint_eyes(painter, QRectF(middle - 32, 16, 64, 25), self.eye, theme)
+        paint_eyes(painter, QRectF(middle - 32 * size, 16 * size, 64 * size, 25 * size), self.eye, theme)
         font = self.font()
-        font.setPixelSize(18)
+        font.setPixelSize(round(18 * size))
         font.setBold(True)
         painter.setFont(font)
         painter.setPen(color)
         painter.drawText(
-            QRectF(0, 48, self.width(), 28), Qt.AlignmentFlag.AlignCenter, EYE_LABEL[self.eye]
+            QRectF(0, 48 * size, self.width(), 28 * size), Qt.AlignmentFlag.AlignCenter, EYE_LABEL[self.eye]
         )
         painter.end()
 
@@ -84,7 +86,12 @@ class RegisterDialog(Dialog):
     """editing 이 있으면 그 건의 내용을 고치는 창이 된다. 환자는 바꿀 수 없다."""
 
     def __init__(
-        self, catalog: CatalogService, digits: int, theme: Theme, editing: Ticket | None = None
+        self,
+        catalog: CatalogService,
+        digits: int,
+        theme: Theme,
+        editing: Ticket | None = None,
+        hint: PatientHint | None = None,
     ) -> None:
         title = "내용 고치기" if editing else "새 요청"
         super().__init__(title, "저장" if editing else "등록", theme, width=600)
@@ -95,6 +102,7 @@ class RegisterDialog(Dialog):
             for exam in catalog.items(CatalogKind.EXAM)
         }
         self.body.setSpacing(18)
+        self._hint = hint if editing is None and hint and self._fits(hint.patient_no) else None
         self._build_patient(editing)
         self._build_exam()
         self._build_change()
@@ -132,14 +140,13 @@ class RegisterDialog(Dialog):
         line.addWidget(self.name, 2)
         step.addLayout(line)
         # 앞 환자의 번호가 남아 있을 수 있어 저절로 채우지 않고 권하기만 한다
-        self.suggestion = button("", self._use_copied, "choice")
+        self.suggestion = button("", self._use_hint, "choice")
         step.addWidget(self.suggestion, 0, Qt.AlignmentFlag.AlignLeft)
-        clipboard = QGuiApplication.clipboard()
-        copied = digits_only(clipboard.text())
-        fits = re.fullmatch(rf"[0-9]{{{self._digits}}}", copied) is not None
-        self._copied = copied if fits and editing is None else ""
-        self.suggestion.setText(f"복사한 번호 {self._copied} 넣기")
-        self.suggestion.setVisible(bool(self._copied))
+        if self._hint:
+            name = texts.mask_name(self._hint.patient_name or "")
+            parts = (self._hint.source, name, self._hint.patient_no, self._hint.exam_name)
+            self.suggestion.setText(f"{' '.join(part for part in parts if part)} 넣기")
+        self.suggestion.setVisible(self._hint is not None)
         self.name.setEnabled(editing is None)
         self.number.setEnabled(editing is None)
 
@@ -158,7 +165,7 @@ class RegisterDialog(Dialog):
         self.exams.addButton(self.other_exam)
         flow.addWidget(self.other_exam)
         self.exams.buttonClicked.connect(lambda: self._exam_changed())
-        if flow.heightForWidth(540) > 150:
+        if flow.heightForWidth(round(540 * self.theme.scale)) > 150:
             area = QScrollArea()
             area.setWidgetResizable(True)
             area.setFixedHeight(150)
@@ -233,9 +240,7 @@ class RegisterDialog(Dialog):
         change = ticket.change
         self.number.setText(ticket.patient_no)
         self.name.setText(texts.mask_name(ticket.patient_name))
-        listed = [b for b in self.exams.buttons() if match_key(b.text()) == match_key(change.exam_name)]
-        (listed[0] if listed else self.other_exam).setChecked(True)
-        self.exam_name.setText(change.exam_name)
+        self._choose_exam(change.exam_name)
         for option in self.kinds.buttons():
             option.setChecked(option.property("kind") == change.kind)
         for option in self.befores.buttons():
@@ -247,6 +252,9 @@ class RegisterDialog(Dialog):
         if change.kind != ChangeKind.EYE:
             self._show_kinds()
 
+    def _fits(self, number: str | None) -> bool:
+        return re.fullmatch(rf"[0-9]{{{self._digits}}}", number or "") is not None
+
     # --- 고를 때마다 ---------------------------------------------------------
 
     def _number_changed(self, text: str) -> None:
@@ -255,11 +263,23 @@ class RegisterDialog(Dialog):
             self.number.setText(kept)
             return
         self.problem.setText("")
-        self.suggestion.setVisible(bool(self._copied) and not kept)
+        self.suggestion.setVisible(self._hint is not None and not kept)
 
-    def _use_copied(self) -> None:
-        self.number.setText(self._copied)
+    def _use_hint(self) -> None:
+        if self._hint is None:
+            return
+        self.number.setText(self._hint.patient_no or "")
+        if self._hint.patient_name:
+            self.name.setText(self._hint.patient_name)
+        if self._hint.exam_name:
+            self._choose_exam(self._hint.exam_name)
+            self._exam_changed()
         self.eye_buttons[Eye.OD].setFocus()
+
+    def _choose_exam(self, name: str) -> None:
+        listed = [b for b in self.exams.buttons() if match_key(b.text()) == match_key(name)]
+        (listed[0] if listed else self.other_exam).setChecked(True)
+        self.exam_name.setText(name)
 
     def _show_kinds(self) -> None:
         self.kind_row.show()
@@ -304,7 +324,7 @@ class RegisterDialog(Dialog):
             self.sentence.setStyleSheet(f"color: {self.theme.eye[after]};")
         else:
             self.sentence.setText("촬영할 눈을 골라 주세요")
-            self.sentence.setStyleSheet(f"color: {self.theme.muted}; font-size: 15px;")
+            self.sentence.setStyleSheet(f"color: {self.theme.muted}; font-size: {round(15 * self.theme.scale)}px;")
 
     # --- 값 ------------------------------------------------------------------
 
@@ -343,10 +363,10 @@ class RegisterDialog(Dialog):
     def missing(self) -> str:
         """빠진 칸 하나를 말하고, 커서를 그리로 옮긴다."""
         number = self.number.text()
-        if not number and self._copied:
-            self._use_copied()
+        if not number and self._hint:
+            self._use_hint()
             return "번호를 넣었습니다. 맞는지 확인해 주세요."
-        if len(number) != self._digits or not number.isdigit():
+        if not self._fits(number):
             self.number.setFocus()
             count = f" 지금 {len(number)}자리입니다." if number else ""
             return f"등록번호는 숫자 {self._digits}자리입니다.{count}"

@@ -24,6 +24,8 @@ class Theme:
     overdue: str
     on_overdue: str
     eye: dict[Eye, str]
+    scale: float = 1.0  # 글자와 창의 크기
+    full_number: bool = True  # False 면 등록번호 끝 네 자리만 보인다
 
 
 DARK = Theme(
@@ -91,8 +93,10 @@ def load_font() -> QFont:
 
 
 def style_sheet(t: Theme, scale: float = 1.0) -> str:
+    """scale 은 역할에 따라 더 크게 볼 때. 사람이 고른 글자 크기(t.scale)와 곱한다."""
+
     def px(size: float) -> str:
-        return f"{round(size * scale)}px"
+        return f"{round(size * scale * t.scale)}px"
 
     return f"""
     * {{ color: {t.text}; font-size: {px(14)}; }}
@@ -111,6 +115,10 @@ def style_sheet(t: Theme, scale: float = 1.0) -> str:
     #big {{ font-size: {px(24)}; font-weight: 700; }}
     #note {{ color: {t.status[Status.REJECTED]}; font-size: {px(13)}; }}
     #problem {{ color: {t.overdue}; font-size: {px(13)}; }}
+    #practice {{ background: {t.status[Status.REJECTED]}; color: {t.page}; font-weight: 700;
+                 border-radius: 4px; padding: 3px 8px; font-size: {px(13)}; }}
+    #trouble {{ background: {t.raised}; border-left: 6px solid {t.status[Status.REJECTED]};
+                padding: {px(9)} {px(14)}; font-weight: 600; }}
     #late {{ background: {t.overdue}; color: {t.on_overdue}; font-size: {px(12)}; font-weight: 700;
              border-radius: 4px; padding: 2px 6px; }}
 
@@ -142,6 +150,8 @@ def style_sheet(t: Theme, scale: float = 1.0) -> str:
     QPushButton#tab:focus {{ color: {t.text}; }}
     QPushButton#choice {{ padding: {px(8)} {px(14)}; }}
     QPushButton#card {{ padding: {px(12)} {px(16)}; font-size: {px(16)}; border-radius: 7px; }}
+    QPushButton#card[removing="true"] {{ color: {t.overdue}; border-color: {t.overdue};
+                                         background: transparent; }}
     QPushButton::menu-indicator {{ image: none; width: 0; }}
 
     QLineEdit, QComboBox {{ background: {t.surface}; border: 1px solid {t.line}; border-radius: 5px;

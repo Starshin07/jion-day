@@ -5,12 +5,20 @@ from collections.abc import Iterable
 from ..core.fsm import CLOSED, Status
 from ..core.model import AlertKind, Audience, CatalogKind, ChangeKind, EntryKind, Eye, PatientState
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _values(items: Iterable[str]) -> str:
     return ", ".join(f"'{item}'" for item in sorted(items))
 
+
+_SETTING_TABLE = "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL);"
+
+# 예전 저장 파일을 한 단계씩 올린다. 열쇠는 올리기 전 버전
+MIGRATIONS = {
+    # 문구 카드는 이제 숨기지 않고 지우므로, 숨겨 둔 것은 지운다
+    1: f"{_SETTING_TABLE} DELETE FROM catalog WHERE kind = 'PHRASE' AND hidden = 1;",
+}
 
 SCHEMA_SQL = f"""
 CREATE TABLE ticket (
@@ -82,6 +90,8 @@ CREATE TABLE catalog (
     hidden    INTEGER NOT NULL CHECK (hidden IN (0, 1)),
     CHECK ((kind = 'REASON') = (parent_id IS NOT NULL))
 );
+
+{_SETTING_TABLE}
 
 CREATE TABLE revision (value INTEGER NOT NULL);
 INSERT INTO revision VALUES (0);

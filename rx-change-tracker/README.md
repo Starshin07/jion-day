@@ -10,7 +10,7 @@
 - [x] Step 1: 구조와 상태 흐름 설계 → [설계 문서](docs/design.md)
 - [x] Step 2: 등록·상태 이동·지연 알림·검사와 사유 목록·저장과 복구·아미스 복사 문구
 - [x] Step 3: 화면 (목록, 빠른 등록, 항상 위 미니 창, 알림, 문구 카드)
-- [ ] Step 4: 연습용 가짜 아미스와 설정 메뉴
+- [x] Step 4: 연습용 가짜 아미스, 설정, 아미스 연결 자리
 - [ ] Step 5: 실행 파일(.exe) 만들기와 현장 점검표
 - [ ] PC 30대를 잇는 통로: 병원 전산 답변을 받은 뒤 (설계 문서 4장)
 
@@ -25,7 +25,14 @@
 3. `dist` 폴더에 생긴 `RxChangeTracker.exe`를 두 번 누릅니다.
 
 처음 켜면 역할을 묻습니다. **혼자 사용**을 고르면 모든 단추를 눌러 볼 수 있습니다.
-검사자, 접수대, 간호사 화면이 서로 알림을 주고받는 모습은 `메뉴 → 연습용 창 하나 더 열기`로 확인합니다.
+
+**연습**: `메뉴 → 연습하기`를 누르면 가짜 아미스와 연습 검사자 창이 열립니다.
+
+1. 가짜 아미스에서 환자를 고르고, 연습 창에서 `새 요청`을 등록합니다.
+2. 가짜 아미스에서 처방을 바꾸고 `처방목록 다시 조회`를 누르면 확인 창이 뜹니다.
+3. 접수대와 간호사 창도 가짜 아미스에서 엽니다. `시간 5분 보내기`로 지연 알림을 바로 볼 수 있습니다.
+
+연습 기록은 따로 저장되고, 가짜 아미스 창을 닫으면 모두 지워집니다.
 
 실행 파일을 만들지 않고 바로 켜려면 `pip install -r requirements.txt` 후 `python run.py`.
 
@@ -38,11 +45,11 @@
 | `rx_tracker/core/fsm.py` | 상태와 이동 규칙 |
 | `rx_tracker/core/roles.py` | 역할별로 누를 수 있는 단추 |
 | `rx_tracker/core/routing.py` | 어떤 일을 어느 PC에 알리는지 |
-| `rx_tracker/core/settings.py` | 지연 기준 시간, 보관 기간, 복사 문구 |
+| `rx_tracker/core/settings.py` | 지연 기준 시간, 보관 기간처럼 모든 PC가 함께 쓰는 값. 대부분 `메뉴 → 설정`에서 바꿉니다 |
 | `rx_tracker/core/catalog.py` | 검사·사유·직원·문구 카드 목록, 처음 들어 있는 값 |
 | `rx_tracker/core/service.py` | 화면이 부르는 기능 전부 |
 | `rx_tracker/storage/` | 저장, 백업, 복구 |
-| `rx_tracker/adapters/` | 아미스 연결. 아미스 화면을 받으면 여기만 바꿉니다 |
+| `rx_tracker/adapters/` | 아미스 연결. 아미스 화면을 받으면 `screen.py`와 `profile.py`를 채웁니다 |
 | `rx_tracker/ui/theme.py` | 색, 글자 크기 |
 | `rx_tracker/ui/texts.py` | 알림 문장, 이름 가리기 |
 | `rx_tracker/ui/sounds.py` | 알림음 |

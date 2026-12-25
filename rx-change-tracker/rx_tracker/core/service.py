@@ -43,9 +43,17 @@ from .model import (
     Ticket,
 )
 from .ports import AmisSignal, Clock, Repository
-from .roles import CAN_HAND_OVER, CAN_REQUEST, ROLE_LABEL, ROLE_TRIGGERS, Role, Station
+from .roles import (
+    CAN_HAND_OVER,
+    CAN_MANAGE_CATALOG,
+    CAN_REQUEST,
+    ROLE_LABEL,
+    ROLE_TRIGGERS,
+    Role,
+    Station,
+)
 from .routing import MOVE_ALERT, OVERDUE_AUDIENCE, audiences_of, move_audience
-from .settings import Settings
+from .settings import Settings, SharedSettings
 from .text import clean, match_key
 
 MIN_AUTO_CONFIDENCE = 0.9
@@ -92,12 +100,28 @@ class TicketService:
         self._repo = repository
         self._bus = bus
         self._clock = clock
-        self._settings = settings
+        stored = repository.load_shared_settings()
+        shared = SharedSettings.from_json(stored) if stored is not None else None
+        self._settings = settings.with_shared(shared) if shared is not None else settings
         self._started = clock.now()
         self._last_maintenance: datetime | None = None
         self._lock = Lock()  # 아래 두 기억을 지킨다
         self._seen: dict[str, tuple[Station, datetime]] = {}
         self._asked: dict[tuple[object, ...], tuple[tuple[str, int], ...]] = {}
+
+    # --- 설정 ----------------------------------------------------------------
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    def change_settings(self, station: Station, shared: SharedSettings) -> None:
+        """모든 PC 에 바로 적용된다."""
+        _check_role(station, CAN_MANAGE_CATALOG, "모든 PC의 설정 바꾸기")
+        shared = shared.checked()
+        with self._repo.transaction():
+            self._repo.save_shared_settings(shared.to_json())
+        self._settings = self._settings.with_shared(shared)
 
     # --- 등록과 고치기 -------------------------------------------------------
 
@@ -459,6 +483,8 @@ class TicketService:
 
     def handle_signal(self, station: Station, signal: AmisSignal) -> SignalResult:
         """딱 한 건과 맞고, 눈·날짜·기존 처방 취소까지 확인됐고, 자동 반영이 켜진 때만 바로 바꾼다."""
+        if signal.trigger not in ROLE_TRIGGERS[station.role]:
+            return SignalResult.IGNORED
         now = self._clock.now()
         matches = [
             t

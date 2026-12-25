@@ -15,7 +15,9 @@ import pytest
 from rx_tracker.core.errors import DuplicateTicket, StaleTicket, StorageError
 from rx_tracker.core.events import MaintenanceFailed
 from rx_tracker.core.fsm import Trigger
+from rx_tracker.core.model import CatalogKind
 from rx_tracker.core.roles import Role, Station
+from rx_tracker.core.settings import SharedSettings
 from rx_tracker.engine import open_engine
 
 from .conftest import DESK, KIM, OCT_RIGHT, Hospital
@@ -189,3 +191,24 @@ def test_thirty_pcs_polling_is_fast_enough(hospital: Hospital) -> None:
         hospital.tickets.snapshot(room(n))
     hospital.tickets.tick()
     assert timedelta(seconds=time.perf_counter() - began) < timedelta(seconds=2)
+
+
+def test_file_from_the_previous_version_is_upgraded(
+    open_hospital: Callable[..., Hospital], tmp_path: Path
+) -> None:
+    hospital = open_hospital()
+    ticket = hospital.request()
+    hospital.engine.close()
+    db = sqlite3.connect(tmp_path / "rx.db")
+    db.executescript(
+        "DROP TABLE setting; PRAGMA user_version = 1; UPDATE catalog SET hidden = 1 WHERE name = '취소';"
+    )
+    db.close()
+
+    after = open_hospital()
+    assert after.engine.recovery is None
+    assert after.engine.repository.list_open() == [ticket]
+    cards = after.catalog.items(CatalogKind.PHRASE, include_hidden=True)
+    assert len(cards) == 7 and "취소" not in {card.name for card in cards}
+    after.tickets.change_settings(DESK, SharedSettings(keep_days=3))
+    assert open_hospital().tickets.settings.keep_closed_for.days == 3

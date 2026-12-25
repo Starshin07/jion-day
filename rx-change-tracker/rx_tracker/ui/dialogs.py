@@ -46,7 +46,7 @@ class Dialog(QDialog):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(18)
         outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
-        outer.addStrut(width - 40)
+        outer.addStrut(round(width * theme.scale) - 40)
         outer.addLayout(self.body)
         outer.addLayout(bottom)
 
@@ -78,11 +78,12 @@ def ticket_panel(ticket: Ticket, theme: Theme) -> QWidget:
     line = QHBoxLayout()
     line.setSpacing(12)
     if eye:
-        line.addWidget(EyeGlyph(eye, theme, 64))
+        line.addWidget(EyeGlyph(eye, theme, round(64 * theme.scale)))
     line.addWidget(target, 1)
     layout = QVBoxLayout(panel)
     layout.setContentsMargins(16, 14, 16, 14)
-    layout.addWidget(label(f"{texts.patient(ticket)}   {ticket.patient_no}", "strong"))
+    number = texts.patient_number(ticket, theme.full_number)
+    layout.addWidget(label(f"{texts.patient(ticket)}   {number}", "strong"))
     layout.addWidget(label(ticket.change.exam_name, "muted"))
     layout.addLayout(line)
     return panel

@@ -27,7 +27,7 @@ from ..core.model import (
     Ticket,
 )
 from ..core.text import match_key
-from .schema import SCHEMA_SQL, SCHEMA_VERSION
+from .schema import MIGRATIONS, SCHEMA_SQL, SCHEMA_VERSION
 
 BACKUP_PATTERN = "rx-*.db"
 
@@ -62,10 +62,14 @@ class SqliteRepository:
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             self._db.executescript(f"BEGIN IMMEDIATE; {SCHEMA_SQL} COMMIT;")
-        elif version != SCHEMA_VERSION:
+        elif version > SCHEMA_VERSION:
             self._db.close()
             raise StorageError(
                 "저장 파일이 이 프로그램보다 새 버전에서 만들어졌습니다. 프로그램을 새 버전으로 바꿔 주세요."
+            )
+        for old in range(version or SCHEMA_VERSION, SCHEMA_VERSION):
+            self._db.executescript(
+                f"BEGIN IMMEDIATE; {MIGRATIONS[old]} PRAGMA user_version = {old + 1}; COMMIT;"
             )
 
     def close(self) -> None:
@@ -266,6 +270,20 @@ class SqliteRepository:
         )
         assert cursor.lastrowid is not None
         return CatalogItem(cursor.lastrowid, kind, name, position, parent_id=parent_id)
+
+    def delete_catalog_item(self, item_id: int) -> None:
+        self._write("DELETE FROM catalog WHERE id = ?", [item_id])
+
+    def load_shared_settings(self) -> str | None:
+        rows = self._read("SELECT value FROM setting WHERE name = 'shared'")
+        return str(rows[0][0]) if rows else None
+
+    def save_shared_settings(self, value: str) -> None:
+        self._write(
+            "INSERT INTO setting (name, value) VALUES ('shared', ?) "
+            "ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            [value],
+        )
 
     def update_catalog_item(self, item: CatalogItem) -> None:
         self._write(

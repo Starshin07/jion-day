@@ -157,7 +157,7 @@ class TicketRow(QFrame):
         ticket = self.ticket
         widgets = [
             label(texts.patient(ticket), "strong"),
-            label(ticket.patient_no, "muted"),
+            label(texts.patient_number(ticket, self._theme.full_number), "muted"),
         ]
         if ticket.patient_state != PatientState.WAITING:
             widgets.append(label(f"환자 {PATIENT_STATE_LABEL[ticket.patient_state]}", "muted"))

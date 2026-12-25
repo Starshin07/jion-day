@@ -1,5 +1,6 @@
 """검사·사유·직원 목록을 현장에서 고치기."""
 
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
@@ -94,6 +95,35 @@ def test_anyone_can_change_phrase_cards(hospital: Hospital) -> None:
     card = hospital.catalog.add(KIM, CatalogKind.PHRASE, "재촬영 필요")
     hospital.catalog.rename(NURSE, card.id, "재촬영")
     first = hospital.catalog.items(CatalogKind.PHRASE)[0]
-    hospital.catalog.set_hidden(KIM, first.id, True)
+    hospital.catalog.remove(KIM, first.id)
     assert names(hospital, CatalogKind.PHRASE)[0] == "우안"
     assert names(hospital, CatalogKind.PHRASE)[-1] == "재촬영"
+
+
+def test_removed_cards_do_not_come_back(open_hospital: Callable[..., Hospital]) -> None:
+    hospital = open_hospital()
+    for card in hospital.catalog.items(CatalogKind.PHRASE):
+        hospital.catalog.remove(KIM, card.id)
+    assert names(open_hospital(), CatalogKind.PHRASE) == []
+    hospital = open_hospital()
+    hospital.catalog.add(KIM, CatalogKind.PHRASE, "우안")  # 지운 이름을 다시 쓸 수 있다
+    assert names(hospital, CatalogKind.PHRASE) == ["우안"]
+
+
+def test_only_cards_can_be_removed(hospital: Hospital) -> None:
+    exam = hospital.catalog.items(CatalogKind.EXAM)[0]
+    with pytest.raises(InvalidInput, match="지우지 않고 숨깁니다"):
+        hospital.catalog.remove(DESK, exam.id)
+    card = hospital.catalog.items(CatalogKind.PHRASE)[0]
+    with pytest.raises(InvalidInput, match="숨기지 않고 지웁니다"):
+        hospital.catalog.set_hidden(KIM, card.id, True)
+
+
+@pytest.mark.parametrize("text", ["12345678", "12345678 우안", "등록번호12345678"])
+def test_cards_cannot_hold_a_patient_number(hospital: Hospital, text: str) -> None:
+    """카드는 모든 PC 에 계속 남는다."""
+    with pytest.raises(InvalidInput, match="환자 등록번호"):
+        hospital.catalog.add(KIM, CatalogKind.PHRASE, text)
+    card = hospital.catalog.items(CatalogKind.PHRASE)[0]
+    with pytest.raises(InvalidInput, match="환자 등록번호"):
+        hospital.catalog.rename(KIM, card.id, text)
