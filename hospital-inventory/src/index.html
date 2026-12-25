@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; form-action 'none'; base-uri 'none'">
+<title>병원 물품관리</title>
+<!-- 글꼴: IBM Plex Sans KR (Copyright IBM Corp., SIL Open Font License 1.1) / 압축 처리: fflate (Copyright Arjun Barrett, MIT License) -->
+<!--STYLE-->
+</head>
+<body>
+<svg width="0" height="0" class="defs" aria-hidden="true">
+ <symbol id="i-danger" viewBox="0 0 20 20"><path fill="currentColor" d="M10 1.6 19.2 18H.8z"/><path fill="none" stroke="var(--hole,#fff)" stroke-width="2" d="M10 7.4v5.2M10 14.4v2"/></symbol>
+ <symbol id="i-warn" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2.4"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M10 5.6V10l3 2"/></symbol>
+ <symbol id="i-ok" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="m3.5 10.6 4.3 4.3 8.7-9.6"/></symbol>
+ <symbol id="i-none" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M4 10h12"/></symbol>
+</svg>
+<div id="app"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<dialog id="dlg"></dialog>
+<dialog id="ask" role="alertdialog"></dialog>
+<noscript><p style="padding:24px">이 프로그램은 자바스크립트가 켜져 있어야 열립니다. 병원 전산 담당자에게 문의해 주세요.</p></noscript>
+<script>
+/* 너무 오래된 브라우저(인터넷 익스플로러 등) 안내 */
+(function () {
+  var ok = window.Promise && window.TextDecoder && window.HTMLDialogElement && window.CSS && CSS.supports('display', 'grid') && String.prototype.normalize;
+  if (!ok) { document.getElementById('app').innerHTML = '<p style="padding:24px;font:16px/1.6 \'Malgun Gothic\',sans-serif">이 브라우저에서는 열 수 없습니다.<br>크롬(Chrome)이나 엣지(Edge)로 이 파일을 열어 주세요.</p>'; window.HM_OLD = true; }
+})();
+</script>
+<!--SCRIPT-->
+</body>
+</html>
