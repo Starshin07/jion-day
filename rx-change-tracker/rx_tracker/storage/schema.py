@@ -32,6 +32,7 @@ CREATE TABLE ticket (
     message_copied_at TEXT,
     result_sent_at    TEXT,
     patient_state     TEXT NOT NULL CHECK (patient_state IN ({_values(PatientState)})),
+    status_note       TEXT NOT NULL,
     memo              TEXT NOT NULL,
     closed_at         TEXT,
     version           INTEGER NOT NULL,

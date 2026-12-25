@@ -37,11 +37,11 @@ class Trigger(StrEnum):
 
 
 TRIGGER_LABEL: dict[Trigger, str] = {
-    Trigger.NOTIFY_NURSE: "간호사 전달 확인",
-    Trigger.CONFIRM_RX: "처방 변경 확인",
-    Trigger.COMPLETE: "전송·안내 완료",
-    Trigger.REJECT: "변경 불가",
-    Trigger.REREQUEST: "다시 요청",
+    Trigger.NOTIFY_NURSE: "간호사 전달함",
+    Trigger.CONFIRM_RX: "처방 완료",
+    Trigger.COMPLETE: "전송 완료",
+    Trigger.REJECT: "변경불가",
+    Trigger.REREQUEST: "재요청",
     Trigger.CANCEL: "취소",
 }
 

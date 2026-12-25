@@ -16,6 +16,8 @@ def _default_overdue_after() -> dict[Status, timedelta]:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
+    patient_no_digits: int = 8
+
     overdue_after: Mapping[Status, timedelta] = field(default_factory=_default_overdue_after)
     repeat_alert_every: timedelta = timedelta(minutes=5)
     # 이 시간 동안 담당자가 어느 PC 에도 없으면 담당자 알림을 접수대에도 보낸다

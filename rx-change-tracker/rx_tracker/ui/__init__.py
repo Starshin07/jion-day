@@ -1,1 +1,1 @@
-"""화면. TicketService 를 부르고 EventBus 를 구독하기만 한다 (Step 3)."""
+"""화면. TicketService 와 CatalogService 를 부르기만 하고, 업무 규칙은 갖지 않는다."""

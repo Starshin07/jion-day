@@ -97,10 +97,12 @@ def test_absent_examiner_falls_back_to_desk(hospital: Hospital) -> None:
     assert hospital.ringing(DESK) == []
     someone_else_sits = replace(KIM, user="정검사")
     hospital.wait(someone_else_sits, LEE, DESK, minutes=1)
-    assert hospital.ringing(DESK) == [AlertKind.RX_CHANGED]
+    assert hospital.ringing(DESK) == [AlertKind.OWNER_ABSENT]
 
     hospital.tickets.acknowledge(DESK, t.id)
     assert hospital.ringing(KIM) == [AlertKind.RX_CHANGED]  # 돌아온 담당자는 여전히 듣는다
+    hospital.wait(LEE, DESK, minutes=2)
+    assert hospital.ringing(DESK) == []  # 접수대가 확인했으면 같은 일로 다시 울리지 않는다
 
 
 def test_present_examiner_is_not_treated_as_absent(hospital: Hospital) -> None:
@@ -167,11 +169,11 @@ def test_snapshot_is_skipped_when_nothing_changed(hospital: Hospital) -> None:
 
 
 def test_overdue_first_then_longest_waiting(hospital: Hospital) -> None:
-    old = hospital.request(no="1")
+    old = hospital.request(no="00000001")
     hospital.clock.forward(minutes=1)
-    waiting = hospital.request(no="2")
+    waiting = hospital.request(no="00000002")
     hospital.clock.forward(minutes=1)
-    newest = hospital.request(no="3")
+    newest = hospital.request(no="00000003")
     hospital.clock.forward(minutes=1)
     hospital.tickets.move(DESK, old.id, old.version, Trigger.NOTIFY_NURSE)
     hospital.clock.forward(minutes=3)

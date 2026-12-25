@@ -51,7 +51,7 @@ def test_thirty_pcs_register_at_once(hospital: Hospital) -> None:
     def register(n: int) -> list[str]:
         start.wait()
         results = []
-        for no in ("공통환자", f"환자{n}"):
+        for no in ("99999999", f"{n:08d}"):
             try:
                 hospital.tickets.create(room(n), no, "", OCT_RIGHT)
                 results.append("성공")
@@ -89,8 +89,8 @@ from rx_tracker.engine import open_engine
 from tests.conftest import KIM, OCT_RIGHT
 engine = open_engine(Path(sys.argv[1]))
 for n in range(100000):
-    engine.tickets.create(KIM, str(n), "", OCT_RIGHT)
-    print(n, flush=True)
+    engine.tickets.create(KIM, f"{n:08d}", "", OCT_RIGHT)
+    print(f"{n:08d}", flush=True)
 """
 
 
@@ -119,7 +119,7 @@ def test_damaged_file_is_restored_from_backup(
     open_hospital: Callable[..., Hospital], tmp_path: Path, how: str
 ) -> None:
     hospital = open_hospital()
-    kept = [hospital.request(no=str(n)) for n in range(40)]
+    kept = [hospital.request(no=f"{n:08d}") for n in range(40)]
     hospital.tickets.tick()  # 백업
     hospital.engine.close()
 
@@ -153,8 +153,8 @@ def test_locked_or_newer_file_is_not_treated_as_damaged(tmp_path: Path) -> None:
 def test_old_records_and_backups_are_removed_but_open_ones_stay(
     hospital: Hospital, tmp_path: Path
 ) -> None:
-    still_open = hospital.request(no="열린건")
-    done = hospital.request(no="PATIENT-TO-FORGET")
+    still_open = hospital.request(no="00000001")
+    done = hospital.request(no="77654321")
     hospital.tickets.move(KIM, done.id, done.version, Trigger.CANCEL, "환자 귀가")
     hospital.tickets.tick()
     hospital.wait(days=6, hours=23)
@@ -166,7 +166,7 @@ def test_old_records_and_backups_are_removed_but_open_ones_stay(
 
     hospital.wait(days=7, hours=1)
     hospital.engine.close()
-    leftovers = [p for p in tmp_path.rglob("*") if p.is_file() and b"TO-FORGET" in p.read_bytes()]
+    leftovers = [p for p in tmp_path.rglob("*") if p.is_file() and b"77654321" in p.read_bytes()]
     assert leftovers == []
 
 
@@ -182,7 +182,7 @@ def test_backup_failure_does_not_stop_the_program(hospital: Hospital, tmp_path: 
 
 def test_thirty_pcs_polling_is_fast_enough(hospital: Hospital) -> None:
     for n in range(100):
-        hospital.request(no=str(n))
+        hospital.request(no=f"{n:08d}")
     hospital.wait(minutes=5)
     began = time.perf_counter()
     for n in range(30):

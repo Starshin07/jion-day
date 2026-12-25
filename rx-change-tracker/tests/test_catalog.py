@@ -7,7 +7,7 @@ import pytest
 from rx_tracker.core.errors import CatalogConflict, InvalidInput, NotAllowed
 from rx_tracker.core.model import CatalogKind
 
-from .conftest import DESK, KIM, OCT_RIGHT, Hospital
+from .conftest import DESK, KIM, NURSE, OCT_RIGHT, Hospital
 
 
 def names(hospital: Hospital, kind: CatalogKind = CatalogKind.EXAM, parent: int | None = None,
@@ -61,6 +61,13 @@ def test_reorder_refuses_outdated_list(hospital: Hospital) -> None:
 def test_only_desk_can_change_lists(hospital: Hospital) -> None:
     with pytest.raises(NotAllowed):
         hospital.catalog.add(KIM, CatalogKind.STAFF, "신검사")
+    exam = hospital.catalog.items(CatalogKind.EXAM)[0]
+    with pytest.raises(NotAllowed):
+        hospital.catalog.rename(KIM, exam.id, "다른 이름")
+    with pytest.raises(NotAllowed):
+        hospital.catalog.set_hidden(KIM, exam.id, True)
+    with pytest.raises(NotAllowed):
+        hospital.catalog.reorder(KIM, [i.id for i in hospital.catalog.items(CatalogKind.EXAM)])
     hospital.catalog.add(DESK, CatalogKind.STAFF, "신검사")
     assert names(hospital, CatalogKind.STAFF) == ["신검사"]
 
@@ -73,10 +80,20 @@ def test_change_reaches_other_pcs(hospital: Hospital) -> None:
 
 
 def test_exam_not_in_list_can_be_typed_and_old_records_keep_their_name(hospital: Hospital) -> None:
-    typed = hospital.tickets.create(KIM, "1", "", replace(OCT_RIGHT, exam_name="ERG"))
+    typed = hospital.tickets.create(KIM, "00000001", "", replace(OCT_RIGHT, exam_name="ERG"))
     assert typed.change.exam_name == "ERG"
-    listed = hospital.tickets.create(KIM, "2", "", replace(OCT_RIGHT, exam_name="시야 검사"))
+    listed = hospital.tickets.create(KIM, "00000002", "", replace(OCT_RIGHT, exam_name="시야 검사"))
     assert listed.change.exam_name == "시야검사"
     hospital.catalog.rename(DESK, hospital.catalog.items(CatalogKind.EXAM)[1].id, "험프리 시야")
     kept = hospital.engine.repository.get(listed.id)
     assert kept is not None and kept.change.exam_name == "시야검사"
+
+
+def test_anyone_can_change_phrase_cards(hospital: Hospital) -> None:
+    assert names(hospital, CatalogKind.PHRASE)[:4] == ["처방변경", "우안", "좌안", "처방확인"]
+    card = hospital.catalog.add(KIM, CatalogKind.PHRASE, "재촬영 필요")
+    hospital.catalog.rename(NURSE, card.id, "재촬영")
+    first = hospital.catalog.items(CatalogKind.PHRASE)[0]
+    hospital.catalog.set_hidden(KIM, first.id, True)
+    assert names(hospital, CatalogKind.PHRASE)[0] == "우안"
+    assert names(hospital, CatalogKind.PHRASE)[-1] == "재촬영"

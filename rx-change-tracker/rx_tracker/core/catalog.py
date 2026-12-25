@@ -1,4 +1,4 @@
-"""현장에서 고치는 목록: 검사, 검사별 자주 쓰는 사유, 직원 이름.
+"""현장에서 고치는 목록: 검사, 검사별 자주 쓰는 사유, 직원 이름, 문구 카드.
 
 지우는 기능은 없고 숨기기만 있다. 예전 기록에 남은 이름이 무엇이었는지 알 수 있어야 한다.
 티켓에는 이름이 글자로 저장되므로, 목록을 고쳐도 지난 기록은 바뀌지 않는다.
@@ -18,6 +18,7 @@ INITIAL_EXAMS: dict[str, tuple[str, ...]] = {
     "SPECTRALIS OCT": ("매체 혼탁", "주시 불량", "협조 어려움", "환자 피로/통증"),
     "시야검사": ("단안 시력 저하", "환자 피로", "협조 불량", "시간 부족"),
 }
+INITIAL_PHRASES = ("처방변경", "우안", "좌안", "처방확인", "양안", "취소", "촬영", "부탁드립니다")
 
 
 class CatalogService:
@@ -33,6 +34,8 @@ class CatalogService:
                 exam_id = self._repo.add_catalog_item(CatalogKind.EXAM, exam, None).id
                 for reason in reasons:
                     self._repo.add_catalog_item(CatalogKind.REASON, reason, exam_id)
+            for phrase in INITIAL_PHRASES:
+                self._repo.add_catalog_item(CatalogKind.PHRASE, phrase, None)
 
     def items(
         self, kind: CatalogKind, parent_id: int | None = None, include_hidden: bool = False
@@ -48,7 +51,7 @@ class CatalogService:
     def add(
         self, station: Station, kind: CatalogKind, name: str, parent_id: int | None = None
     ) -> CatalogItem:
-        _check_role(station)
+        _check_role(station, kind)
         name = _checked_name(name)
         with self._repo.transaction():
             if (kind == CatalogKind.REASON) != (parent_id is not None):
@@ -61,10 +64,10 @@ class CatalogService:
         return item
 
     def rename(self, station: Station, item_id: int, name: str) -> CatalogItem:
-        _check_role(station)
         name = _checked_name(name)
         with self._repo.transaction():
             item = self._get(item_id)
+            _check_role(station, item.kind)
             self._check_unique(item.kind, item.parent_id, name, except_id=item_id)
             item = replace(item, name=name)
             self._repo.update_catalog_item(item)
@@ -72,20 +75,20 @@ class CatalogService:
         return item
 
     def set_hidden(self, station: Station, item_id: int, hidden: bool) -> CatalogItem:
-        _check_role(station)
         with self._repo.transaction():
             item = replace(self._get(item_id), hidden=hidden)
+            _check_role(station, item.kind)
             self._repo.update_catalog_item(item)
         self._bus.publish(CatalogChanged())
         return item
 
     def reorder(self, station: Station, item_ids: list[int]) -> None:
         """같은 목록에 있는 것 전부(숨긴 것 포함)를 원하는 순서로 넘긴다."""
-        _check_role(station)
         if not item_ids:
             return
         with self._repo.transaction():
             first = self._get(item_ids[0])
+            _check_role(station, first.kind)
             siblings = {
                 item.id: item for item in self.items(first.kind, first.parent_id, include_hidden=True)
             }
@@ -110,8 +113,9 @@ class CatalogService:
                 raise CatalogConflict(f"'{item.name}'이(가) 이미 {where} 있습니다.")
 
 
-def _check_role(station: Station) -> None:
-    if station.role not in CAN_MANAGE_CATALOG:
+def _check_role(station: Station, kind: CatalogKind) -> None:
+    """문구 카드는 글을 쓰는 사람이 바로 고칠 수 있게 누구에게나 열어 둔다."""
+    if kind != CatalogKind.PHRASE and station.role not in CAN_MANAGE_CATALOG:
         raise NotAllowed("목록은 검사실 접수대 PC에서만 고칠 수 있습니다.")
 
 

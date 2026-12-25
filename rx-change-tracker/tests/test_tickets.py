@@ -83,8 +83,9 @@ def test_incomplete_request_is_refused(
 
 
 def test_patient_number_and_user_are_required(hospital: Hospital) -> None:
-    with pytest.raises(InvalidInput, match="등록번호"):
-        hospital.request(no="  ")
+    for no in ("  ", "1234567", "123456789", "1234567a"):
+        with pytest.raises(InvalidInput, match="숫자 8자리"):
+            hospital.request(no=no)
     with pytest.raises(InvalidInput, match="작업자"):
         hospital.request(replace(KIM, user=" "))
 
@@ -102,7 +103,7 @@ def test_double_click_or_other_room_opens_the_existing_one(hospital: Hospital) -
 
 def test_similar_exam_names_are_different(hospital: Hospital) -> None:
     for exam in ("시야검사 24-2", "시야검사 30-2"):
-        hospital.tickets.create(KIM, "1", "", replace(OCT_RIGHT, exam_name=exam))
+        hospital.tickets.create(KIM, "00000001", "", replace(OCT_RIGHT, exam_name=exam))
     assert len(hospital.engine.repository.list_open()) == 2
 
 
@@ -125,7 +126,7 @@ def test_role_limits(hospital: Hospital) -> None:
         with pytest.raises(NotAllowed, match="누를 수 없습니다"):
             hospital.tickets.move(station, t.id, t.version, trigger, "사유")
     with pytest.raises(NotAllowed):
-        hospital.request(DESK, no="2")
+        hospital.request(DESK, no="00000002")
     with pytest.raises(NotAllowed):
         hospital.tickets.hand_over(NURSE, t.id, t.version, "이검사")
 
@@ -149,6 +150,7 @@ def test_wrong_eye_goes_back_and_checks_are_cleared(hospital: Hospital) -> None:
     assert again.status == Status.REQUESTED
     assert (again.result_sent_at, again.message_copied_at) == (None, None)
     assert again.patient_state == PatientState.WAITING
+    assert again.status_note == "좌안으로 잘못 바뀜"
 
     undone = hospital.tickets.undo(KIM, t.id, again.version)
     assert replace(undone, version=0) == replace(checked, version=0)

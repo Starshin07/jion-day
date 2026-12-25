@@ -80,6 +80,7 @@ class Ticket:
     message_copied_at: datetime | None = None
     result_sent_at: datetime | None = None
     patient_state: PatientState = PatientState.WAITING
+    status_note: str = ""  # 지금 상태가 된 사유 (변경불가, 재요청, 취소)
     memo: str = ""  # 환자의 현재 위치 등
     closed_at: datetime | None = None
     version: int = 1  # 바뀔 때마다 1씩 늘어난다. 두 사람이 동시에 누른 것을 알아낸다
@@ -126,6 +127,7 @@ class AlertKind(StrEnum):
     UNDONE = "UNDONE"
     HANDED_OVER = "HANDED_OVER"
     OVERDUE = "OVERDUE"
+    OWNER_ABSENT = "OWNER_ABSENT"
 
 
 class Audience(StrEnum):
@@ -153,6 +155,7 @@ class CatalogKind(StrEnum):
     EXAM = "EXAM"
     REASON = "REASON"  # parent_id 가 그 사유를 쓰는 검사
     STAFF = "STAFF"
+    PHRASE = "PHRASE"  # 눌러서 문장을 만드는 카드
 
 
 @dataclass(frozen=True, slots=True)

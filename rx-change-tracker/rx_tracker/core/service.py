@@ -108,8 +108,9 @@ class TicketService:
         _check_role(station, CAN_REQUEST, "등록")
         owner = _user(station)
         patient_no = clean(patient_no).replace(" ", "")
-        if not patient_no:
-            raise InvalidInput("환자 등록번호를 적어 주세요.")
+        digits = self._settings.patient_no_digits
+        if not (patient_no.isascii() and patient_no.isdigit() and len(patient_no) == digits):
+            raise InvalidInput(f"환자 등록번호는 숫자 {digits}자리입니다.")
         now = self._clock.now()
         with self._repo.transaction():
             change = self._checked_change(change)
@@ -226,6 +227,7 @@ class TicketService:
                 ticket,
                 status=step.target,
                 status_since=now,
+                status_note=reason,
                 closed_at=now if step.target in (Status.SENT, Status.CANCELED) else None,
             )
             if trigger == Trigger.REREQUEST:
@@ -270,6 +272,7 @@ class TicketService:
                 ticket,
                 status=before.status,
                 status_since=before.status_since,
+                status_note=before.status_note,
                 closed_at=None,
                 result_sent_at=before.result_sent_at,
             )
@@ -407,15 +410,22 @@ class TicketService:
                     else:
                         continue
                     raised.append(self._add(ticket, AlertKind.OVERDUE, audience, sequence, now))
+            reported = {
+                ticket_id for ticket_id, kind, _ in current if kind == AlertKind.OWNER_ABSENT
+            }
             for alert, ticket in current.values():
                 if (
                     alert.audience == Audience.OWNER
                     and alert.acked_at is None
                     and (ticket.id, alert.kind, Audience.RECEPTION) not in current
+                    and ticket.id not in reported
                     and now - alert.fired_at >= self._settings.owner_absent_after
                     and self._is_absent(ticket.owner, now)
                 ):
-                    raised.append(self._add(ticket, alert.kind, Audience.RECEPTION, 0, now))
+                    reported.add(ticket.id)
+                    raised.append(
+                        self._add(ticket, AlertKind.OWNER_ABSENT, Audience.RECEPTION, 0, now)
+                    )
         for view in raised:
             self._bus.publish(AlertRaised(view.alert, view.ticket))
         self._maintain(now)

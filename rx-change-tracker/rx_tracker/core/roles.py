@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .fsm import Trigger
+from .fsm import TRANSITIONS, Status, Trigger
 
 
 class Role(StrEnum):
@@ -43,6 +43,13 @@ ROLE_TRIGGERS: dict[Role, frozenset[Trigger]] = {
     Role.NURSE: frozenset({Trigger.CONFIRM_RX, Trigger.REJECT}),
     Role.SOLO: frozenset(Trigger),
 }
+
+def available_triggers(role: Role, status: Status) -> list[Trigger]:
+    """이 역할이 이 상태에서 누를 수 있는 단추. 정상 흐름이 앞에 온다."""
+    return [
+        t.trigger for t in TRANSITIONS if t.source == status and t.trigger in ROLE_TRIGGERS[role]
+    ]
+
 
 CAN_REQUEST: frozenset[Role] = frozenset({Role.EXAMINER, Role.SOLO})  # 등록, 내용 고치기, 결과 전송 체크
 CAN_HAND_OVER: frozenset[Role] = frozenset({Role.EXAMINER, Role.RECEPTION, Role.SOLO})

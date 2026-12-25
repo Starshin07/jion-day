@@ -74,7 +74,7 @@ def db() -> sqlite3.Connection:
 def insert(db: sqlite3.Connection, **changes: object) -> None:
     row: dict[str, object] = {
         "id": "a", "patient_no": "00000001", "patient_key": "00000001", "patient_name": "연습환자",
-        "exam_name": "SPECTRALIS OCT", "exam_key": "oct", "detail": "", "memo": "", "version": 1,
+        "exam_name": "SPECTRALIS OCT", "exam_key": "oct", "detail": "", "memo": "", "status_note": "", "version": 1,
         "change_kind": "EYE", "eye_before": "OU",
         "eye_after": "OD", "reason": "좌안 촬영 불가", "owner": "검사자1",
         "status": "REQUESTED", "status_since": "2026-01-02T09:00:00+09:00",
