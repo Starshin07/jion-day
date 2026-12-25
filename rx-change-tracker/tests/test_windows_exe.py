@@ -59,17 +59,6 @@ def press(*keys: int) -> None:
         user32.keybd_event(key, 0, 2, 0)
 
 
-def photograph(name: str) -> None:
-    folder = os.environ.get("RX_SHOTS")
-    if folder:
-        code = (
-            "import sys; from PySide6.QtGui import QGuiApplication as A; a = A([]); "
-            "a.primaryScreen().grabWindow(0).save(sys.argv[1])"
-        )
-        env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
-        subprocess.run([sys.executable, "-c", code, f"{folder}/{name}.png"], env=env, check=True)
-
-
 class Pc:
     def __init__(self, data: Path) -> None:
         self.data = data
@@ -103,8 +92,6 @@ def test_exe_on_a_real_screen(pc: Pc) -> None:
     time.sleep(2)
     press(0x11, 0x12, 0x4E)  # 다른 프로그램을 보는 중에 Ctrl+Alt+N
     wait_for("단축키로 새 요청", lambda: titled("새 요청"), 10)
-    time.sleep(1)
-    photograph("exe")
 
     pc.turn_on()  # 두 번 켜면 이미 켜져 있다고만 한다
     wait_for("두 번째는 안내만", lambda: len(titled("처방변경 추적")) == 2)

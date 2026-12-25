@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>처방변경 추적 현장 점검표</title>
+<style>
+  @font-face { font-family: Pretendard; font-weight: 400; src: local("Pretendard Regular"), url("../rx_tracker/ui/fonts/Pretendard-Regular.otf"); }
+  @font-face { font-family: Pretendard; font-weight: 700; src: local("Pretendard Bold"), url("../rx_tracker/ui/fonts/Pretendard-Bold.otf"); }
+  @page { size: A4; margin: 14mm 15mm; }
+  * { box-sizing: border-box; }
+  body { font: 10.5pt/1.55 Pretendard, "Malgun Gothic", sans-serif; color: #16191d; max-width: 180mm; margin: 0 auto; word-break: keep-all; }
+  @media screen { body { padding: 24px 16px 60px; } }
+  h1 { font-size: 21pt; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 13.5pt; margin: 22px 0 6px; break-after: avoid; }
+  h2 + p { margin-top: 0; }
+  p { margin: 6px 0; }
+  .stop { border: 2px solid #16191d; padding: 9px 13px; margin: 12px 0 4px; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+  th { text-align: left; font-weight: 700; border-bottom: 2px solid #16191d; padding: 4px 8px 4px 0; }
+  td { border-bottom: 1px solid #b9bfc7; padding: 7px 8px 7px 0; vertical-align: top; }
+  tr { break-inside: avoid; }
+  td.box, th.box { width: 9mm; }
+  td.box::before { content: ""; display: block; width: 4.6mm; height: 4.6mm; border: 1.4px solid #16191d; margin-top: 1px; }
+  td.answer, th.answer { width: 52mm; }
+  td.do { width: 84mm; }
+  td b { white-space: nowrap; }
+  ul { margin: 6px 0; padding-left: 18px; }
+  li { margin: 3px 0; }
+  code { font: inherit; background: #eceef1; padding: 0 4px; }
+  .line { display: flex; gap: 10mm; margin: 8px 0 10px; }
+  .line span { flex: 1; border-bottom: 1px solid #16191d; padding-bottom: 2px; }
+  .page { break-before: page; }
+</style>
+
+<h1>처방변경 추적 현장 점검표</h1>
+<p>버전 0.5.0. 지금은 PC마다 따로 저장되고 <b>PC끼리는 아직 이어지지 않습니다.</b></p>
+<p class="stop">전산팀의 답을 받기 전에는 실제 환자를 넣지 않습니다. 시험은 지어낸 환자로만 합니다.</p>
+
+<h2>1. 전산팀에 물어볼 것</h2>
+<table>
+  <tr><th class="box"></th><th>질문</th><th class="answer">답</th></tr>
+  <tr><td class="box"></td><td>직접 만든 실행 파일을 켜도 되나요? 허용 목록에 올려야 하면 exe와 함께 만들어지는 <code>sha256.txt</code>의 값을 전합니다.</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>환자 이름과 등록번호를 암호화하지 않은 채 PC에 며칠 보관해도 되나요? 지금은 끝난 뒤 7일, 백업까지 치면 길게는 14일입니다.</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>병원 안의 PC끼리 신호를 주고받거나, 공유 폴더를 함께 쓸 수 있나요?</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>하루 종일 켜 두는 PC 한 대를 중심으로 정할 수 있나요?</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>PC를 껐다 켜면 저장한 파일이 지워지고 처음 상태로 돌아가나요?</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>나중에 프로그램이 아미스 화면을 읽기만 해도 되나요? 지금은 읽지 않습니다.</td><td class="answer"></td></tr>
+</table>
+
+<h2>전산팀에 보여 줄 설명</h2>
+<ul>
+  <li>설치 과정이 없는 파일 하나(<code>RxChangeTracker.exe</code>, 약 47MB)입니다. 관리자 권한이 필요 없고, 전자서명은 없습니다.</li>
+  <li>인터넷과 병원 통신망을 쓰지 않습니다.</li>
+  <li>아미스 화면을 읽지 않고, 아미스에 글자를 넣거나 누르지도 않습니다.</li>
+  <li>저장 위치는 <code>%LOCALAPPDATA%\RxChangeTracker</code> 한 곳입니다. 환자 이름과 등록번호가 암호화되지 않은 채 들어 있습니다. 끝난 요청은 7일 뒤 지우고, 백업까지 치면 길게는 14일 남습니다. 기간은 설정에서 바꿉니다.</li>
+  <li>켜져 있는 동안 임시 폴더(<code>%TEMP%</code>)에 프로그램이 풀려 있습니다.</li>
+  <li>‘새 요청’ 창을 열 때만 복사된 글자를 보고, 등록번호 여덟 자리뿐이면 넣을지 권합니다. 설정에서 끌 수 있습니다.</li>
+  <li>단축키는 설정에서 고른 때만 하나를 씁니다.</li>
+  <li>문제 기록(<code>logs</code> 폴더)에는 환자와 직원 정보를 적지 않습니다.</li>
+</ul>
+
+<h2 class="page">2. 실행 파일 준비</h2>
+<p>둘 중 편한 방법으로 합니다.</p>
+<ul>
+  <li><b>받기:</b> 깃허브 저장소의 Actions에서 ‘처방변경 추적 실행 파일 만들기’의 맨 위 줄을 열고, 아래쪽 Artifacts의 <code>RxChangeTracker</code>를 받아 압축을 풉니다. 깃허브에 로그인해야 하고, 만든 지 14일이 지나면 사라집니다.</li>
+  <li><b>직접 만들기:</b> 인터넷이 되는 윈도우 PC에 파이썬(3.11 이상)을 설치하고 <code>build_exe.bat</code>을 두 번 누릅니다. <code>dist</code> 폴더에 생깁니다.</li>
+</ul>
+<p>병원 PC로 옮기는 방법(USB 등)은 병원 규정을 따릅니다. 켤 때 ‘Windows의 PC 보호’ 창이나 보안 프로그램의 경고가 뜨면 넘기지 말고 전산팀에 먼저 확인합니다.</p>
+
+<h2>3. PC마다 할 일</h2>
+<div class="line"><span>PC 자리</span><span>역할</span><span>날짜</span></div>
+<table>
+  <tr><th class="box"></th><th>할 일</th><th class="answer">적을 것</th></tr>
+  <tr><td class="box"></td><td>exe를 지워지지 않을 폴더에 복사하고 두 번 눌러 켭니다. 켜질 때까지 몇 초 걸립니다.</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>역할은 ‘혼자 사용’, 이름은 지금 앉은 사람으로 적습니다.</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td><b>메뉴 → PC 점검</b>이 모두 ‘됨’인지 봅니다. ‘확인’이라고 나온 것은 적습니다.</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td><b>메뉴 → 설정</b>에서 글자 크기를 고르고 알림 소리를 들어 봅니다.</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>PC를 켤 때 저절로 켜지게 합니다. <code>윈도우 키 + R</code>을 누르고 <code>shell:startup</code>을 입력해 열린 폴더에 exe의 바로 가기를 넣습니다.</td><td class="answer"></td></tr>
+  <tr><td class="box"></td><td>PC를 다시 시작합니다. 프로그램이 저절로 켜지고 역할과 이름이 그대로인지 봅니다. 다시 물으면 저장한 것이 지워지는 PC이니 전산팀에 알립니다.</td><td class="answer"></td></tr>
+</table>
+
+<h2 class="page">4. 연습 창에서 해 보기</h2>
+<p><b>메뉴 → 연습하기</b>를 누르고, 가짜 아미스에서 ‘검사실 접수대’와 ‘대표 간호사’ 창도 엽니다. 다음 번호로 넘어갈 때 가짜 아미스를 닫았다가 다시 열면 처음 상태가 됩니다.</p>
+<table>
+  <tr><th class="box"></th><th>이렇게 하면</th><th>이렇게 되어야 합니다</th></tr>
+  <tr><td class="box"></td><td class="do"><b>1. 처음부터 끝까지.</b> 검사자가 양안 → 우안으로 새 요청. 접수대가 ‘간호사 전달함’. 가짜 아미스에서 ‘우안(OD)으로’, ‘처방목록 다시 조회’.</td><td>접수대에 새 요청, 간호사에 변경 대기 알림. 조회하면 ‘처방이 바뀐 것 같습니다’ 창이 뜨고 ‘처방 완료’를 눌러야 바뀝니다. ‘결과 전송’과 ‘환자 안내’를 모두 표시해야 ‘전송 완료’가 눌립니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>2. 5분 지연.</b> 새 요청을 넣고 ‘시간 5분 보내기’.</td><td>‘5분 지연’ 알림이 뜨고 소리가 납니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>3. 반대쪽 눈.</b> 우안으로 요청하고 가짜 아미스에서 ‘좌안(OS)으로’, 다시 조회.</td><td>‘요청한 눈과 다르게 바뀐 것 같습니다’가 뜨고, 그 창에는 ‘처방 완료’가 없습니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>4. 두 번 등록.</b> 같은 환자, 같은 검사를 한 번 더 등록.</td><td>‘이미 진행 중’이라고 알리고 하나만 남습니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>5. 변경 불가.</b> 접수대가 ‘변경불가’를 누르고 사유를 적음. 검사자가 ‘재요청’.</td><td>사유 없이는 넘어가지 않습니다. 검사자에게 사유가 보이고, 재요청하면 ‘요청대기’로 돌아갑니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>6. 잘못 눌렀을 때.</b> ‘간호사 전달함’을 누른 뒤 바로 ‘되돌리기’.</td><td>누르기 전 상태로 돌아갑니다.</td></tr>
+</table>
+
+<h2>5. 진짜 화면에서 해 보기</h2>
+<p>연습 창을 닫고, 지어낸 환자(이름 ‘가연습’, 등록번호 <code>99000001</code>)로 새 요청을 하나 넣은 뒤 합니다.</p>
+<table>
+  <tr><th class="box"></th><th>이렇게 하면</th><th>이렇게 되어야 합니다</th></tr>
+  <tr><td class="box"></td><td class="do"><b>7. 아미스와 함께.</b> 미니 창으로 줄이고 아미스를 화면 가득 띄움.</td><td>미니 창이 계속 위에 보입니다. 아미스 단추를 가리지 않는 자리로 끌어 옮깁니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>8. 단축키.</b> 설정에서 하나 고르고, 아미스를 보는 중에 누름.</td><td>‘새 요청’이 열립니다. 아미스가 같은 단축키를 쓰면 다른 것으로 바꿉니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>9. 문구 복사.</b> ‘아미스 문구 복사’를 누르고 <b>메모장</b>에 붙여 넣음.</td><td>검사, 변경 내용, 사유가 맞게 나옵니다. 시험 중에는 아미스에 붙여 넣지 않습니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>10. 갑자기 꺼졌을 때.</b> 작업 관리자(<code>Ctrl + Shift + Esc</code>)에서 RxChangeTracker를 ‘작업 끝내기’ 한 뒤 다시 켬.</td><td>넣어 둔 요청이 그대로 있습니다.</td></tr>
+  <tr><td class="box"></td><td class="do"><b>11. 하루 써 보기.</b> 검사 중 불편했던 것을 적음.</td><td>끝나면 넣은 시험 요청을 모두 ‘요청 취소’로 정리합니다.</td></tr>
+</table>
+
+<h2 class="page">6. 문제가 생기면</h2>
+<ul>
+  <li><b>프로그램이 멈추거나 이상하면</b> 기다리지 말고 하던 대로 전화와 아미스로 진행합니다. 처방이 바뀌었는지는 언제나 아미스가 기준입니다.</li>
+  <li><b>‘예상하지 못한 문제가 생겼습니다’가 뜨면</b> 방금 누른 것이 목록에 반영됐는지 봅니다. 되풀이되면 <b>메뉴 → PC 점검</b>에서 ‘점검 결과 복사’를 누르거나 그 창을 사진으로 찍습니다. 환자 이름과 등록번호는 들어 있지 않습니다.</li>
+  <li><b>켜지지 않으면</b> 뜬 창을 사진으로 찍고, <code>%LOCALAPPDATA%\RxChangeTracker\logs</code> 폴더의 <code>trouble.log</code>를 함께 보냅니다.</li>
+  <li><b>목록 화면은 사진으로 보내지 않습니다.</b> 환자 정보가 보입니다.</li>
+</ul>
+<table>
+  <tr><th style="width:32mm">언제, 어느 PC</th><th>무엇을 하다가 어떻게 됐나</th></tr>
+  <tr><td style="height:13mm"></td><td></td></tr><tr><td style="height:13mm"></td><td></td></tr><tr><td style="height:13mm"></td><td></td></tr><tr><td style="height:13mm"></td><td></td></tr>
+</table>
+
+<h2>7. 새 버전으로 바꾸기</h2>
+<table>
+  <tr><td class="box"></td><td><b>메뉴 → 프로그램 끝내기</b>로 끄고, 같은 자리에 새 exe를 덮어씁니다. 요청과 설정은 그대로 이어집니다.</td></tr>
+  <tr><td class="box"></td><td><b>메뉴 → PC 점검</b> 아래쪽에서 버전이 바뀌었는지 봅니다.</td></tr>
+</table>
+
+<h2>8. PC에서 지우기</h2>
+<table>
+  <tr><td class="box"></td><td><b>메뉴 → 프로그램 끝내기</b>로 끕니다.</td></tr>
+  <tr><td class="box"></td><td><code>shell:startup</code> 폴더의 바로 가기와 exe를 지웁니다.</td></tr>
+  <tr><td class="box"></td><td><code>%LOCALAPPDATA%\RxChangeTracker</code> 폴더를 지우고 휴지통을 비웁니다. <b>환자 정보가 들어 있으므로 꼭 합니다.</b></td></tr>
+</table>
+</html>

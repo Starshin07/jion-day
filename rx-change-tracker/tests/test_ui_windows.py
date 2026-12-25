@@ -1171,3 +1171,90 @@ def test_unpacked_leftovers_are_cleared_but_nothing_else(tmp_path: Path) -> None
     assert len(list(tmp_path.iterdir())) == 4
     clear_leftovers(str(tmp_path / "_MEI1"))
     assert sorted(f.name for f in tmp_path.iterdir()) == ["_MEI1", "_MEI9"]
+
+
+# --- 현장 점검표의 연습 (docs/field-checklist.html 4장의 번호와 같다) --------
+
+
+@pytest.fixture
+def three(drill: Drill) -> tuple[Drill, Desk, Desk]:
+    press(drill.amis, "검사실 접수대")
+    reception = drill.room.app.desks[-1]
+    press(drill.amis, "대표 간호사")
+    return drill, reception, drill.room.app.desks[-1]
+
+
+def test_field_1_whole_way(three: tuple[Drill, Desk, Desk]) -> None:
+    drill, reception, nurse = three
+    drill.register()
+    drill.room.second(seconds=1)
+    assert "새 요청: 가*습 | SPECTRALIS OCT | 우안(OD)" in shown_text(reception.board)
+    press(reception.board, "간호사 전달함")
+    drill.room.second(seconds=1)
+    assert "변경 대기: 가*습" in shown_text(nurse.board)
+    press(drill.amis, "우안(OD)으로")
+    press(drill.amis, "처방목록 다시 조회")
+    assert drill.asked is not None
+    press(drill.asked, "처방 완료")
+    drill.room.second(seconds=1)
+    assert drill.status == Status.RX_CHANGED
+    press(drill.examiner.mini, "펼치기")
+    board = drill.examiner.board
+    assert not buttons(board, "전송 완료")[0].isEnabled()
+    for text in ("결과 전송", "환자 안내"):
+        box = next(b for b in board.findChildren(QCheckBox) if b.isVisible() and b.text() == text)
+        QTest.mouseClick(box, Qt.MouseButton.LeftButton, pos=QPoint(9, box.height() // 2))
+        settle()
+    press(board, "전송 완료")
+    assert drill.examiner.actions.dialog is not None
+    press(drill.examiner.actions.dialog, "전송 완료")
+    assert drill.practice.engine.repository.list_open() == []
+
+
+def test_field_2_five_minutes_late(three: tuple[Drill, Desk, Desk]) -> None:
+    drill, reception, _ = three
+    drill.register()
+    press(drill.amis, "시간 5분 보내기")
+    assert "5분 지연: 가*습" in shown_text(reception.board)
+
+
+def test_field_4_same_request_twice(three: tuple[Drill, Desk, Desk]) -> None:
+    drill, _, _ = three
+    drill.register()
+    drill.register()
+    assert len(drill.practice.engine.repository.list_open()) == 1
+    assert "이미 진행 중" in shown_text(drill.examiner.board) + shown_text(drill.examiner.mini)
+
+
+def test_field_5_refused_then_asked_again(three: tuple[Drill, Desk, Desk]) -> None:
+    drill, reception, _ = three
+    drill.register()
+    drill.room.second(seconds=1)
+    press(reception.board, "변경불가")
+    dialog = reception.actions.dialog
+    assert isinstance(dialog, ReasonDialog)
+    press(dialog, "변경불가")
+    assert drill.status == Status.REQUESTED  # 사유가 없으면 넘어가지 않는다
+    dialog.edit.insert("담당의 확인 필요")
+    press(dialog, "변경불가")
+    drill.room.second(seconds=1)
+    drill.examiner.mini._forget_notice()  # '등록했습니다.'가 사라진 뒤
+    settle()
+    assert "변경 불가: 가*습 (사유 확인)" in shown_text(drill.examiner.mini)
+    drill.examiner.show_board()
+    assert "불가 사유: 담당의 확인 필요" in shown_text(drill.examiner.board)
+    press(drill.examiner.board, "재요청")
+    assert drill.examiner.actions.dialog is not None
+    press(drill.examiner.actions.dialog, "재요청")
+    assert drill.status == Status.REQUESTED
+
+
+def test_field_6_undo(three: tuple[Drill, Desk, Desk]) -> None:
+    drill, reception, _ = three
+    drill.register()
+    drill.room.second(seconds=1)
+    press(reception.board, "간호사 전달함")
+    pressed = drill.status
+    assert pressed == Status.NURSE_NOTIFIED
+    press(reception.board.snack, "되돌리기")
+    assert drill.status == Status.REQUESTED

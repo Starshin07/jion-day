@@ -11,18 +11,22 @@
 - [x] Step 2: 등록·상태 이동·지연 알림·검사와 사유 목록·저장과 복구·아미스 복사 문구
 - [x] Step 3: 화면 (목록, 빠른 등록, 항상 위 미니 창, 알림, 문구 카드)
 - [x] Step 4: 연습용 가짜 아미스, 설정, 아미스 연결 자리
-- [ ] Step 5: 실행 파일(.exe) 만들기와 현장 점검표
+- [x] Step 5: 실행 파일(.exe) 만들기, 문제 기록과 PC 점검, [현장 점검표](docs/field-checklist.html)
 - [ ] PC 30대를 잇는 통로: 병원 전산 답변을 받은 뒤 (설계 문서 4장)
 
 지금은 **PC 한 대에서 연습용으로** 쓸 수 있습니다. PC끼리는 아직 이어지지 않으므로 PC마다 따로 저장됩니다.
 
 ## 켜 보기
 
-실행 파일은 인터넷이 되는 윈도우 PC에서 만들고, 만들어진 파일만 병원 PC로 옮깁니다.
+실행 파일을 얻는 방법은 두 가지입니다. 만들어진 `RxChangeTracker.exe` 하나만 병원 PC로 옮깁니다.
+
+**받기**: 이 저장소의 [Actions](https://github.com/Starshin07/jion-day/actions/workflows/rx-change-tracker.yml)에서 맨 위 줄을 열고 아래쪽 Artifacts의 `RxChangeTracker`를 받습니다. 고칠 때마다 깃허브의 윈도우에서 자동으로 만들고, 진짜로 켜서 확인한 것입니다. 깃허브에 로그인해야 하고 14일 뒤 사라집니다.
+
+**직접 만들기**: 인터넷이 되는 윈도우 PC에서 합니다.
 
 1. [python.org](https://www.python.org/downloads/)에서 파이썬을 설치합니다 (3.11 이상).
 2. 이 폴더의 `build_exe.bat`을 두 번 누릅니다. 몇 분 걸립니다.
-3. `dist` 폴더에 생긴 `RxChangeTracker.exe`를 두 번 누릅니다.
+3. `dist` 폴더에 `RxChangeTracker.exe`가 생깁니다. 함께 생기는 `sha256.txt`는 전산팀이 보안 프로그램에 허용할 때 쓰는 값입니다.
 
 처음 켜면 역할을 묻습니다. **혼자 사용**을 고르면 모든 단추를 눌러 볼 수 있습니다.
 
@@ -37,6 +41,8 @@
 실행 파일을 만들지 않고 바로 켜려면 `pip install -r requirements.txt` 후 `python run.py`.
 
 저장 위치는 `%LOCALAPPDATA%\RxChangeTracker`입니다. 이 폴더에는 환자 정보가 들어 있으므로 밖으로 옮기지 마세요.
+
+**문제가 생기면** `메뉴 → PC 점검`에서 결과를 복사하거나 사진으로 찍습니다. 환자와 직원 정보는 들어 있지 않습니다. 켜지지 않을 때는 저장 위치의 `logs\trouble.log`를 봅니다.
 
 ## 고칠 때
 
@@ -54,6 +60,12 @@
 | `rx_tracker/ui/texts.py` | 알림 문장, 이름 가리기 |
 | `rx_tracker/ui/sounds.py` | 알림음 |
 | `rx_tracker/ui/actions.py` | 어떤 단추가 한 번 더 묻는지 |
+| `rx_tracker/ui/checkup.py` | PC 점검 항목 |
 | `rx_tracker/ui/` 나머지 | 창 모양 |
+| `rx_tracker/trouble_log.py` | 문제 기록에 무엇을 남기고 무엇을 가리는지 |
+| `rx_tracker/__init__.py` | 버전 번호. 새 exe를 나눠 줄 때 올립니다 |
+| `build_exe.py` | exe 만들기 |
 
 점검: 이 폴더에서 `python -m pytest` (Python 3.11 이상, `pip install pytest -r requirements.txt`)
+
+함께 쓴 것: 화면 도구 [Qt/PySide6](https://doc.qt.io/qtforpython-6/)(LGPLv3), 글꼴 [Pretendard](rx_tracker/ui/fonts/Pretendard-LICENSE.txt)(OFL), 실행 파일 도구 [PyInstaller](https://pyinstaller.org/)(GPL, 만든 프로그램에는 적용되지 않는 예외 있음).
