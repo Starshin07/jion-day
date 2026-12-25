@@ -1,0 +1,14 @@
+# 환자 정보가 들어가는 파일은 절대 저장소에 올리지 않는다
+data/
+*.db
+*.db-wal
+*.db-shm
+settings.json
+captures/
+
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+build/
+dist/
+*.spec
