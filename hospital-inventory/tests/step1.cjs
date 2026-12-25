@@ -7,10 +7,11 @@ const eq = (name, got, want) => { const a = JSON.stringify(got), b = JSON.string
 const ok = (name, v) => eq(name, !!v, true);
 (async () => {
   const b = await chromium.launch({ env: Object.assign({}, process.env, { LC_ALL: 'C.UTF-8' }) });   // 한글 파일 이름을 쓰려면 필요
-  const open = async (hash, opt) => {
+  const boss = async p => { await p.click('.me button:has-text("관리자 모드")'); await p.fill('#pw', '1234'); await p.press('#pw', 'Enter'); await p.waitForSelector('header.on'); };
+  const open = async (hash, opt, admin) => {
     const c = await b.newContext(Object.assign({ viewport: { width: 1366, height: 768 }, offline: true, timezoneId: 'Asia/Seoul', locale: 'ko-KR', acceptDownloads: true }, opt));
     const p = await c.newPage(); p.setDefaultTimeout(6000); p.errs = []; p.on('pageerror', e => p.errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') p.errs.push(m.text()); });
-    await p.goto(URL_ + '#' + (hash || 'dash')); return p;
+    await p.goto(URL_); if (admin) await boss(p); await p.goto(URL_ + '#' + (hash || 'dash')); return p;
   };
   const upload = async (p, f) => { await p.setInputFiles('#file', typeof f === 'string' ? path.join(FX, f) : f); await p.waitForSelector('#dlg[open], .err'); };
   const prev = p => p.$$eval('.prev tbody tr', rs => rs.map(r => [...r.children].map(c => c.textContent)));
@@ -32,7 +33,7 @@ const ok = (name, v) => eq(name, !!v, true);
   };
 
   T['현황판과 예시'] = async () => {
-    const p = await open(); const s = await state(p);
+    const p = await open('dash', null, true); const s = await state(p);
     eq('예시 건수', [s.items.filter(i => i.kind === 'medical').length, s.items.filter(i => i.kind === 'supply').length, s.replacements.length], [5, 3, 3]);
     eq('현황 숫자', await p.$$eval('.tabs em', x => x.map(e => +e.textContent)), [10, 1, 1, 1, 7]);
     ok('램프 D-5', (await p.textContent('tr:has-text("할로겐 램프")')).includes('D-5'));
@@ -68,7 +69,7 @@ const ok = (name, v) => eq(name, !!v, true);
   };
 
   T['병원 엑셀 올리기'] = async () => {
-    const p = await open('file'); await upload(p, 'legacy.xlsx');
+    const p = await open('file', null, true); await upload(p, 'legacy.xlsx');
     eq('새로 등록·바뀜·그대로·오류', await chips(p), [6, 0, 0, 4]); const rows = await prev(p), by = n => rows.find(r => r[0] === String(n));
     ok('숫자 아님', by(9)[5].includes('"모름"은 숫자가 아닙니다')); ok('음수', by(10)[5].includes('0보다 작은')); ok('이름 없음', by(11)[5].includes('품목명이 비어')); ok('없는 날짜', by(12)[5].includes('달력에 없는 날짜'));
     ok('예시 지우기 기본 선택', await p.isChecked('[data-in=iWipe]')); await p.click('[data-act=doImport]'); await p.waitForSelector('#toasts .toast'); const s = await state(p);
@@ -81,7 +82,7 @@ const ok = (name, v) => eq(name, !!v, true);
   };
 
   T['여러 형식과 잘못된 파일'] = async () => {
-    const p = await open('file');
+    const p = await open('file', null, true);
     for (const f of ['cp949.csv', 'bom.csv', 'utf8.csv', 'utf16.txt']) { await upload(p, f); const r = await prev(p); eq('한글 ' + f, [r[0][2], r[0][3], r[0][4]], ['똠방각하 거즈, 대형', '15', '2027-06-30']); await p.click('[data-act=closeDlg]'); }
     await upload(p, 'x1904.xlsx'); let r = await prev(p); eq('1904 날짜·수식·섞인 글꼴', r.map(x => x.slice(1, 5)), [['새로 등록', '생리식염수 500ml', '24', '2028-02-29'], ['새로 등록', '포도당 5%', '12.5', '2028-02-29']]); await p.click('[data-act=doImport]'); await p.waitForSelector('#toasts .toast');
     const n = (await state(p)).items[0]; eq('특수 글자 그대로', n.note, '=위험 & <b>글자</b>'); await p.click('.nm'); eq('글자가 코드로 실행되지 않음', await p.$$eval('#dlg dd b', x => x.filter(e => e.textContent === '글자').length), 0); await p.click('[data-act=closeDlg]');
@@ -92,13 +93,13 @@ const ok = (name, v) => eq(name, !!v, true);
   };
 
   T['교체 이력 올리기'] = async () => {
-    const p = await open('file'); await upload(p, 'parts.xlsx'); eq('종류 알아서 고름', await p.inputValue('[data-in=iKind]'), 'part'); eq('결과', await chips(p), [3, 0, 1, 1]); ok('앞날 막기', (await prev(p))[0][4].includes('오늘보다 뒤'));
+    const p = await open('file', null, true); await upload(p, 'parts.xlsx'); eq('종류 알아서 고름', await p.inputValue('[data-in=iKind]'), 'part'); eq('결과', await chips(p), [3, 0, 1, 1]); ok('앞날 막기', (await prev(p))[0][4].includes('오늘보다 뒤'));
     await p.uncheck('[data-in=iWipe]'); await p.click('[data-act=doImport]'); await p.waitForSelector('#toasts .toast'); const s = await state(p); eq('장비·이력 수', [s.parts.length, s.replacements.length], [4, 6]); eq('주기 비면 180', s.parts.find(x => x.name === '제논 램프').defaultCycle, 180);
     eq('다음 교체일', await p.evaluate(() => { const st = HM.state, x = st.parts.find(q => q.name === '관구 필터'); return HM.partView(x, st.replacements, '2025-03-01', st.settings).next; }), '2026-02-28'); eq('오류 없음', p.errs, []);
   };
 
   T['내려받아 다시 올리기, 백업'] = async () => {
-    const p = await open('file'); const f1 = await dl(p, '[data-what=stock][data-ext=xlsx]'), f2 = await dl(p, '[data-what=stock][data-ext=csv]'), f3 = await dl(p, '[data-what=part][data-ext=xlsx]');
+    const p = await open('file', null, true); const f1 = await dl(p, '[data-what=stock][data-ext=xlsx]'), f2 = await dl(p, '[data-what=stock][data-ext=csv]'), f3 = await dl(p, '[data-what=part][data-ext=xlsx]');
     for (const w of ['claim', 'log']) { await dl(p, `[data-what=${w}][data-ext=xlsx]`); await dl(p, `[data-what=${w}][data-ext=csv]`); } await dl(p, '[data-what=part][data-ext=csv]'); await dl(p, '[data-act=tpl][data-kind=item]'); await dl(p, '[data-act=tpl][data-kind=part]');
     for (const [f, n] of [[f1, 9], [f2, 9], [f3, 3]]) { await p.setInputFiles('#file', f); await p.waitForSelector('#dlg[open]'); eq('그대로 ' + path.basename(f), await chips(p), [0, 0, n + (f === f3 ? 0 : 1), 0]); await p.click('[data-act=closeDlg]'); }
     const j = await dl(p, '[data-act=backup]'), before = await state(p); await p.click('text=예시 지우고 시작하기'); await p.click('#ask button[value=yes]'); await p.waitForSelector('#toasts .toast:has-text("지웠습니다")'); eq('지움', (await state(p)).items.length, 0);

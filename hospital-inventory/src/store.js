@@ -5,12 +5,13 @@
   const KEY = 'hospital-supplies.v1', UNDO = 'hospital-supplies.undo', BROKEN = 'hospital-supplies.broken';
   const APP = 'hospital-supplies', VERSION = 1;
 
-  /* 관리자 설정 기본값. 비밀번호와 설정 화면은 관리자 모드(Step 3)에서 연결한다. */
+  /* 알림 기준 기본값. 관리자 모드에서 바꾼다. 비밀번호는 여기 두지 않고 admin.js가 따로 저장한다 */
   const SETTINGS = { warnExpiryDays: 30, warnSterileDays: 3, warnPeriodDays: 14, warnReplaceDays: 14, defaultCycleDays: 180 };
 
   HM.empty = () => ({
     app: APP, version: VERSION, sample: false, savedAt: null, backupAt: null,
     settings: Object.assign({}, SETTINGS),
+    categories: [],     // 관리자가 만든 분류 {kind, name}. 품목이 없는 분류도 남기려고 따로 둔다
     items: [],          // 재고 품목 {id, kind, category, name, unit, manage, lots:[{qty, expiry}], used, cssd, sterileDays, safety, receivedAt, periodDays, perCase, location, note}
     logs: [],           // 입출고 이력 {id, at, type, itemId, itemName, unit, qty, after, cases, by, memo}
     parts: [],          // 장비 소모품 {id, equipment, name, location, defaultCycle, note}
@@ -31,6 +32,7 @@
     s.sample = raw.sample === true; s.savedAt = str(raw.savedAt, 20) || null; s.backupAt = str(raw.backupAt, 20) || null;
     Object.keys(SETTINGS).forEach(k => { const n = num((raw.settings || {})[k]); if (n != null) s.settings[k] = Math.round(n); });
     if (!s.settings.defaultCycleDays) s.settings.defaultCycleDays = SETTINGS.defaultCycleDays;
+    list(raw.categories).forEach(c => { const kind = c.kind === 'supply' ? 'supply' : 'medical', name = str(c.name, 60); if (name && !s.categories.some(x => x.kind === kind && x.name === name)) s.categories.push({ kind: kind, name: name }); });
     list(raw.items).forEach(i => {
       if (!str(i.name)) return;
       const sterile = i.manage === 'sterile';

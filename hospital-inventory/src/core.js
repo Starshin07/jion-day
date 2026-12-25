@@ -220,6 +220,7 @@
     if (d > today) throw new Error(label + ' 칸에 오늘보다 뒤 날짜가 있습니다');
     return d === today ? undefined : d;                                   // 지난 날짜의 기록은 시각 없이 날짜만 남긴다
   }
+  HM.amount = amount; HM.pastDay = pastDay;
   const usableOf = (it, today) => HM.sumLots(it.lots.filter(l => !HM.isExpired(l, today)));
 
   /* ---------- 입고 ---------- */
@@ -303,7 +304,7 @@
   };
 
   HM.LOG = {
-    'in': '입고', use: '사용', 'case': '처방 건수', send: '소독으로 내림', done: '소독 완료', discard: '폐기', 'import': '엑셀 반영'
+    'in': '입고', use: '사용', 'case': '처방 건수', send: '소독으로 내림', done: '소독 완료', discard: '폐기', 'import': '엑셀 반영', fix: '재고 맞춤', del: '품목 삭제'
   };
   HM.KIND = { medical: '의료용품', supply: '비품' };
   HM.MANAGE = { consume: '소모품', sterile: '소독 후 재사용' };

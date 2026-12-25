@@ -15,10 +15,12 @@
   const tag = (level, label) => html`<span class="tag ${level}">${icon(level)}${label}</span>`;
   const q = (n, u) => n == null ? '' : HM.fmt(n) + (u ? ' ' + u : '');
 
-  const VIEWS = [['dash', '현황판'], ['stock', '재고'], ['sterile', '소독물품'], ['part', '장비 소모품'], ['log', '입고와 소모 기록'], ['claim', '청구 목록'], ['file', '엑셀과 백업']];
+  const VIEWS = [['dash', '현황판'], ['stock', '재고'], ['sterile', '소독물품'], ['part', '장비 소모품'], ['log', '입고와 소모 기록'], ['claim', '청구 목록'], ['file', '엑셀과 백업'], ['admin', '관리']];
   const PAGE = 200;
   const fresh = () => ({ tab: 'all', cat: 'all', q: '', sort: null, limit: PAGE });
-  const ui = { view: 'dash', dash: fresh(), stock: fresh(), sel: null, log: { type: 'all', limit: PAGE }, by: '', fileErr: '' };
+  const ui = { view: 'dash', dash: fresh(), stock: fresh(), admin: Object.assign(fresh(), { sec: 'item' }), sel: null, log: { type: 'all', limit: PAGE }, by: '', fileErr: '' };
+  const IDLE = 10;                                           // 관리자 모드가 저절로 잠기기까지의 분
+  let boss = false, seen = 0;
   let day = HM.today(), all = [], used = {}, imp = null, undoToast = null;
 
   /* ---------- 알림(Toast)과 확인 창(Confirm) ---------- */
@@ -51,7 +53,7 @@
   }
   function openDlg(title, body, foot, big) {
     const d = $('dlg');
-    d.className = big ? 'big' : '';
+    d.className = big === true ? 'big' : big || '';
     d.setAttribute('aria-labelledby', 'dlgT');
     show(d, html`<div class="dh" id="dlgT">${title}</div><div class="db">${body}</div><div class="df">${foot}</div>`);
     if (!d.open) d.showModal();
@@ -104,7 +106,7 @@
   /* ---------- 공통 조각 ---------- */
   const empty = (title, text, btns) => html`<div class="empty"><h3>${title}</h3><p>${text}</p>${btns ? html`<div>${btns}</div>` : ''}</div>`;
   const firstRun = () => empty('등록된 품목이 없습니다', '쓰시던 엑셀 파일을 올리면 품목과 재고가 한꺼번에 등록됩니다. 처음이라면 양식을 먼저 받아 보세요.',
-    html`<a class="btn p" href="#file">엑셀 올리기</a><button class="btn" data-act="tpl" data-kind="item">재고 양식 내려받기</button><button class="btn" data-act="sampleOn">예시 다시 보기</button>`);
+    html`<a class="btn p" href="#file">엑셀 올리기</a><button class="btn" data-act="aItem">품목 하나씩 추가</button><button class="btn" data-act="tpl" data-kind="item">재고 양식 내려받기</button><button class="btn" data-act="sampleOn">예시 다시 보기</button>`);
   const th = (f, key, label, num) => {
     const s = f.sort && f.sort.key === key;
     return html`<th class="${num ? 'num' : ''}" ${s ? html`aria-sort="${f.sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}><button data-act="sort" data-key="${key}">${label}</button></th>`;
@@ -174,14 +176,14 @@
     const lvl = k => { const f = v.flags.find(x => x.key === k); return f ? f.level : ''; };
     const dl = rows => html`<dl>${rows.filter(r => r[1] != null && r[1] !== '').map(r => html`<dt>${r[0]}</dt><dd>${r[1]}</dd>`)}</dl>`;
     if (v.type === 'part') {
-      return html`<div class="card">${head}${due('다음 예상 교체일', v.next, lvl('replace'))}<div class="acts"><button class="btn p wide" data-act="rep" data-id="${v.id}">교체 기록</button></div>${dl([[v.byAvg ? '평균 교체 주기' : '', v.byAvg ? HM.fmt(v.cycle) + '일' : ''], ['기본 권장 주기', HM.fmt(s.defaultCycle) + '일'], ['계산 기준', !v.hist.length ? '' : v.byAvg ? '교체 ' + v.count + '회의 평균' : '교체 1회라 기본 주기로 계산'], ['비고', s.note]])}
+      return html`<div class="card">${head}${due('다음 예상 교체일', v.next, lvl('replace'))}<div class="acts"><button class="btn p wide" data-act="rep" data-id="${v.id}">교체 기록</button></div>${boss ? AD.side(v) : ''}${dl([[v.byAvg ? '평균 교체 주기' : '', v.byAvg ? HM.fmt(v.cycle) + '일' : ''], ['기본 권장 주기', HM.fmt(s.defaultCycle) + '일'], ['계산 기준', !v.hist.length ? '' : v.byAvg ? '교체 ' + v.count + '회의 평균' : '교체 1회라 기본 주기로 계산'], ['비고', s.note]])}
         <div><h4>교체 이력</h4>${v.hist.length ? html`<table><thead><tr><th>교체일</th><th class="num">간격</th><th>담당</th></tr></thead><tbody>${v.hist.slice(0, 8).map((r, i) => html`<tr><td>${r.date}</td><td class="num">${v.hist[i + 1] ? HM.fmt(HM.diffDays(v.hist[i + 1].date, r.date)) + '일' : '첫 기록'}</td>${td(r.by)}</tr>`)}</tbody></table>` : html`<p>아직 교체 기록이 없습니다.</p>`}</div></div>`;
     }
     const logs = HM.sortedLogs(HM.state).filter(l => l.itemId === v.id).slice(0, 5);
     return html`<div class="card">${head}
       ${v.sterile ? html`<div><h4>지금 있는 곳 (전체 ${q(v.total, u)})</h4>${flow(v)}</div>` : ''}
       ${v.now ? html`<div class="due danger"><div><span>${v.lack ? '안전재고보다 ' + q(v.lack, u) + ' 적음' : '안전재고까지 내려옴'}</span><span>청구해 주세요</span></div><b>지금</b></div>` : ''}${v.sterile || lvl('expiry') ? due(v.sterile ? '가장 가까운 소독 유효기간' : '가장 가까운 유효기간', v.expiry, lvl('expiry')) : ''}${due('청구 예정일', v.due, v.now ? '' : lvl('claim'))}
-      <div class="acts">${v.sterile ? sterileBtns(v) : [s.perCase ? html`<button class="btn p wide" data-act="case" data-id="${v.id}">처방 건수 입력</button>` : '', html`<button class="btn wide" data-act="take" data-id="${v.id}">사용·폐기 기록</button>`, v.expired ? html`<button class="btn wide" data-act="takeOld" data-id="${v.id}">기간 지난 ${q(v.expired, u)} 폐기하기</button>` : '']}<button class="btn wide" data-act="in" data-id="${v.id}">입고 기록</button>${v.sterile && v.expired ? html`<button class="btn" data-act="sAgain" data-id="${v.id}">기간 지난 ${q(v.expired, u)} 다시 소독으로 내리기</button>` : ''}</div>
+      <div class="acts">${v.sterile ? sterileBtns(v) : [s.perCase ? html`<button class="btn p wide" data-act="case" data-id="${v.id}">처방 건수 입력</button>` : '', html`<button class="btn wide" data-act="take" data-id="${v.id}">사용·폐기 기록</button>`, v.expired ? html`<button class="btn wide" data-act="takeOld" data-id="${v.id}">기간 지난 ${q(v.expired, u)} 폐기하기</button>` : '']}<button class="btn wide" data-act="in" data-id="${v.id}">입고 기록</button>${v.sterile && v.expired ? html`<button class="btn" data-act="sAgain" data-id="${v.id}">기간 지난 ${q(v.expired, u)} 다시 소독으로 내리기</button>` : ''}</div>${boss ? AD.side(v) : ''}
       ${dl([[v.sterile ? '보관 중' : '현재재고', q(v.shelf, u)], ['안전재고', q(s.safety, u)], ['입고일', s.receivedAt], ['사용기간', s.periodDays && HM.fmt(s.periodDays) + '일'], ['1건당 소모량', s.perCase && q(s.perCase, u)], ['남은 처방·검사', v.casesLeft == null ? '' : HM.fmt(v.casesLeft) + '건분'], ['하루 평균 사용', v.perDay && HM.fmt(Math.round(v.perDay * 10) / 10) + ' ' + u], ['예상 사용 가능', v.daysLeft == null ? '' : '약 ' + HM.fmt(v.daysLeft) + '일'], ['소독 유효일수', s.sterileDays && HM.fmt(s.sterileDays) + '일'], ['비고', s.note]])}${v.daysLeft == null ? '' : html`<p class="foot">예상 사용 가능 일수는 ${v.basis === 1 ? '오늘 하루' : '최근 ' + v.basis + '일'} 기록으로 어림한 값입니다.${v.basis < 7 ? ' 기록이 일주일쯤 쌓이면 더 정확해집니다.' : ''}</p>`}
       ${s.lots.some(l => l.expiry) ? html`<div><h4>유효기간별 수량</h4><table><thead><tr><th>유효기간</th><th class="num">수량</th><th class="num">남은 기간</th></tr></thead><tbody>${s.lots.map(l => html`<tr>${td(l.expiry)}<td class="num">${q(l.qty, u)}</td>${l.expiry ? HM.isExpired(l, day) ? html`<td class="num"><span class="tag danger">${HM.leftText(HM.diffDays(day, l.expiry))}</span></td>` : td(HM.leftText(HM.diffDays(day, l.expiry)), 'num') : td(null, 'num')}</tr>`)}</tbody></table></div>` : ''}
       ${logs.length ? html`<div><h4>최근 기록</h4><table><tbody>${logs.map(l => html`<tr><td>${l.at.slice(5, 10)}</td><td>${HM.LOG[l.type]}</td><td class="num">${HM.fmt(l.qty)}</td></tr>`)}</tbody></table></div>` : ''}</div>`;
@@ -208,14 +210,14 @@
   V.stock = () => {
     const items = all.filter(v => v.type === 'item'), f = ui.stock;
     if (!items.length) return html`<div class="box">${firstRun()}</div>`;
-    return html`<div class="cols two">${treeBox(f, items)}<section class="box"><div class="bar"><h2>재고 품목</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="stock" data-ext="xlsx">엑셀 내려받기</button><button class="btn" data-act="in">입고 기록</button><button class="btn p" data-act="case">처방 건수 입력</button></div>
+    return html`<div class="cols two">${treeBox(f, items)}<section class="box"><div class="bar"><h2>재고 품목</h2><span class="sp"></span>${boss ? AD.btn('aItem', '품목 추가') : ''}<button class="btn" data-act="dl" data-what="stock" data-ext="xlsx">엑셀 내려받기</button><button class="btn" data-act="in">입고 기록</button><button class="btn p" data-act="case">처방 건수 입력</button></div>
       <div class="tool"><input type="search" data-in="q" value="${f.q}" placeholder="품목, 분류, 위치로 찾기" aria-label="품목 찾기"></div><div id="grid">${stockTable()}</div><p class="hint">소독물품의 현재재고는 '지금 쓸 수 있는 수량 / 전체 수량'입니다. 줄을 누르면 유효기간별 수량이 나옵니다.</p></section></div>`;
   };
 
   /* ---------- 소독물품 ---------- */
   V.sterile = () => {
     const list = all.filter(v => v.sterile).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-    if (!list.length) return html`<div class="box">${empty('소독물품이 없습니다', "엑셀 양식의 '관리방법' 칸에 '소독 후 재사용'이라고 적어 올리면 여기에서 사용, 소독으로 내림, 소독 완료를 기록할 수 있습니다.", html`<a class="btn p" href="#file">엑셀 올리기</a>`)}</div>`;
+    if (!list.length) return html`<div class="box">${empty('소독물품이 없습니다', "품목의 관리방법을 '소독 후 재사용'으로 정하면 여기에서 사용, 소독으로 내림, 소독 완료를 기록할 수 있습니다.", html`<a class="btn p" href="#file">엑셀 올리기</a>`)}</div>`;
     const logs = HM.sortedLogs(HM.state).filter(l => l.at.slice(0, 10) === day && ['use', 'case', 'send', 'done', 'in'].indexOf(l.type) >= 0 && list.some(v => v.id === l.itemId));
     return html`<section class="box"><div class="bar"><h2>소독물품이 지금 있는 곳</h2></div>${list.map(v => {
       const t = today(v.id), u = v.src.unit, f = v.flags.find(x => x.key === 'expiry');
@@ -230,11 +232,11 @@
   /* ---------- 장비 소모품 ---------- */
   V.part = () => {
     const parts = all.filter(v => v.type === 'part');
-    if (!parts.length) return html`<div class="box">${empty('등록된 장비 소모품이 없습니다', '장비 이름, 소모품 이름, 교체한 날짜를 엑셀에 적어 올리면 한꺼번에 등록됩니다.', html`<a class="btn p" href="#file">엑셀 올리기</a><button class="btn" data-act="tpl" data-kind="part">교체 이력 양식 내려받기</button>`)}</div>`;
+    if (!parts.length) return html`<div class="box">${empty('등록된 장비 소모품이 없습니다', '장비 이름, 소모품 이름, 교체한 날짜를 엑셀에 적어 올리면 한꺼번에 등록됩니다.', html`<a class="btn p" href="#file">엑셀 올리기</a><button class="btn" data-act="aPart">장비·소모품 추가</button><button class="btn" data-act="tpl" data-kind="part">교체 이력 양식 내려받기</button>`)}</div>`;
     const reps = [].concat.apply([], parts.map(v => v.hist.map(r => ({ r: r, v: v })))).sort((a, b) => a.r.date < b.r.date ? 1 : -1);
-    return html`<section class="box"><div class="bar"><h2>다음 교체 예정</h2><span class="sp"></span><button class="btn p" data-act="rep">교체 기록</button></div><div class="scroll"><table><thead><tr><th>상태</th><th>장비명</th><th>소모품명</th><th>설치 위치</th><th>최근 교체일</th><th class="num">교체 주기</th><th>계산 기준</th><th>다음 예상 교체일</th><th class="num">남은 기간</th></tr></thead><tbody>
+    return html`<section class="box"><div class="bar"><h2>다음 교체 예정</h2><span class="sp"></span>${boss ? AD.btn('aPart', '장비·소모품 추가') : ''}<button class="btn p" data-act="rep">교체 기록</button></div><div class="scroll"><table><thead><tr><th>상태</th><th>장비명</th><th>소모품명</th><th>설치 위치</th><th>최근 교체일</th><th class="num">교체 주기</th><th>계산 기준</th><th>다음 예상 교체일</th><th class="num">남은 기간</th></tr></thead><tbody>
       ${parts.map(v => html`<tr data-act="open" data-id="${v.id}"><td>${tag(v.level, v.label)}</td><td>${v.group}</td><td><button class="nm">${v.name}</button></td>${td(v.src.location)}${td(v.hist.length ? v.hist[0].date : null)}<td class="num">${HM.fmt(v.cycle)}일</td>${td(!v.hist.length ? null : v.byAvg ? v.count + '회 교체 평균' : '기본 권장 주기')}${td(v.next)}${td(v.days == null ? null : v.isOk ? HM.leftText(v.days) : html`<b>${HM.leftText(v.days)}</b>`, 'num')}</tr>`)}</tbody></table></div></section>
-      <section class="box"><div class="bar"><h2>교체 이력 ${reps.length}건</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="part" data-ext="xlsx">엑셀 내려받기</button></div>${reps.length ? html`<div class="scroll"><table><thead><tr><th>교체일</th><th>장비명</th><th>소모품명</th><th>담당자</th><th>비고</th></tr></thead><tbody>${reps.slice(0, 500).map(x => html`<tr><td>${x.r.date}</td><td>${x.v.group}</td><td>${x.v.name}</td>${td(x.r.by)}${td(x.r.memo, 'wrap')}</tr>`)}</tbody></table></div>` : empty('교체 기록이 없습니다', '엑셀로 지난 기록을 올릴 수 있습니다.')}</section>`;
+      <section class="box"><div class="bar"><h2>교체 이력 ${reps.length}건</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="part" data-ext="xlsx">엑셀 내려받기</button></div>${reps.length ? html`<div class="scroll"><table><thead><tr><th>교체일</th><th>장비명</th><th>소모품명</th><th>담당자</th><th>비고</th>${boss ? html`<th></th>` : ''}</tr></thead><tbody>${reps.slice(0, 500).map(x => html`<tr><td>${x.r.date}</td><td>${x.v.group}</td><td>${x.v.name}</td>${td(x.r.by)}${td(x.r.memo, 'wrap')}${boss ? AD.repBtns(x.r) : ''}</tr>`)}</tbody></table></div>` : empty('교체 기록이 없습니다', '엑셀로 지난 기록을 올릴 수 있습니다.')}</section>`;
   };
 
   /* ---------- 입고와 소모 기록 ---------- */
@@ -262,7 +264,7 @@
     const row = (what, label, n) => html`<tr><td>${label}</td><td class="num">${HM.fmt(n)}건</td><td><div class="row"><button class="btn" data-act="dl" data-what="${what}" data-ext="xlsx" aria-label="${label} 엑셀로 내려받기">엑셀</button><button class="btn" data-act="dl" data-what="${what}" data-ext="csv" aria-label="${label} CSV로 내려받기">CSV</button></div></td></tr>`;
     return html`${sampleNote()}<div class="xl"><div class="stack">
       <section class="box"><div class="bar"><h2>엑셀 올리기</h2></div><div class="pad">
-        <p>쓰시던 엑셀 파일을 그대로 올려도 됩니다. 제목 줄을 찾아 알맞은 칸에 맞추고, 등록하기 전에 무엇이 바뀌는지 먼저 보여 드립니다.</p>
+        <p>쓰시던 엑셀 파일을 그대로 올려도 됩니다. 제목 줄을 찾아 알맞은 칸에 맞추고, 등록하기 전에 무엇이 바뀌는지 먼저 보여 드립니다.${boss ? '' : ' 올리기와 복원은 관리자 비밀번호가 필요합니다.'}</p>
         <div class="drop" id="drop"><strong>엑셀 파일을 여기에 끌어다 놓으세요</strong><span>.xlsx 또는 .csv 파일</span><button class="btn p" data-act="choose">파일 고르기</button><input type="file" id="file" accept=".xlsx,.csv,.txt,.tsv,.xls" hidden></div>
         ${ui.fileErr ? html`<p class="err" role="alert">${ui.fileErr}</p>` : ''}
         <div><p class="lab">새로 적으신다면 양식을 받아 주세요</p><div class="row" style="margin-top:6px"><button class="btn" data-act="tpl" data-kind="item">재고 양식</button><button class="btn" data-act="tpl" data-kind="part">장비 교체 이력 양식</button></div></div></div></section></div>
@@ -277,16 +279,16 @@
     collect();
     const s = HM.state, claims = all.filter(v => has(v, 'claim')).length, act = document.activeElement, keep = act && act.dataset && act.dataset.act ? [act.dataset.act, act.dataset.id || act.dataset.cat || act.dataset.tab || act.dataset.key] : null;
     const old = s.backupAt ? HM.diffDays(s.backupAt.slice(0, 10), day) : null;
-    show($('app'), html`<header><b>병원 물품관리</b><nav aria-label="메뉴">${VIEWS.map(([k, label]) => html`<a href="#${k}" ${ui.view === k ? html`aria-current="page"` : ''}>${label}${k === 'claim' && claims ? html`<span class="cnt n">${claims}</span>` : ''}</a>`)}</nav><div class="me n"><span>${day} (${HM.weekday(day)})</span><button data-act="later" data-name="관리자 모드" data-step="3">관리자 모드</button></div></header>
+    show($('app'), html`<header class="${boss ? 'on' : ''}"><b>병원 물품관리</b><nav aria-label="메뉴">${VIEWS.filter(v => boss || v[0] !== 'admin').map(([k, label]) => html`<a href="#${k}" ${ui.view === k ? html`aria-current="page"` : ''}>${label}${k === 'claim' && claims ? html`<span class="cnt n">${claims}</span>` : ''}</a>`)}</nav><div class="me n"><span>${day} (${HM.weekday(day)})</span>${boss ? html`<b class="chipb">관리자 모드</b><button data-act="bossOff">끝내기</button>` : html`<button data-act="bossOn">관리자 모드</button>`}</div></header>
       ${HM.saveError ? html`<div class="stop" role="alert">${HM.saveError}</div>` : ''}<main><h1 class="sr">${VIEWS.find(v => v[0] === ui.view)[1]}</h1>${V[ui.view]()}</main>
-      <footer class="n"><span>${HM.saveError ? '저장 안 됨' : '이 PC에 자동 저장됨'}</span><span>마지막 저장 ${s.savedAt || '없음'}</span><span class="${!s.sample && (old == null || old > 7) ? 'bad' : ''}">${s.backupAt ? '마지막 백업 ' + s.backupAt.slice(0, 10) + (old > 7 ? ', ' + old + '일 지남' : '') : '아직 백업하지 않음'}</span><span>일반 사용자 모드</span></footer>`);
+      <footer class="n"><span>${HM.saveError ? '저장 안 됨' : '이 PC에 자동 저장됨'}</span><span>마지막 저장 ${s.savedAt || '없음'}</span><span class="${!s.sample && (old == null || old > 7) ? 'bad' : ''}">${s.backupAt ? '마지막 백업 ' + s.backupAt.slice(0, 10) + (old > 7 ? ', ' + old + '일 지남' : '') : '아직 백업하지 않음'}</span><span>${boss ? '관리자 모드, ' + IDLE + '분 동안 쓰지 않으면 잠깁니다' : '일반 사용자 모드'}</span></footer>`);
     if (keep && document.activeElement === document.body) {
       const el = Array.prototype.find.call(document.querySelectorAll('[data-act="' + keep[0] + '"]'), e => (e.dataset.id || e.dataset.cat || e.dataset.tab || e.dataset.key) === keep[1]);
       if (el) (el.matches('tr') ? el.querySelector('button') || el : el).focus({ preventScroll: true });
     }
   }
-  const drawGrid = () => { const g = $('grid'); if (g) show(g, ui.view === 'stock' ? stockTable() : dashTable()); };
-  const F = () => ui.view === 'stock' ? ui.stock : ui.dash;
+  const drawGrid = () => { const g = $('grid'); if (g) show(g, ui.view === 'admin' ? AD.itemTable() : ui.view === 'stock' ? stockTable() : dashTable()); };
+  const F = () => ui.view === 'admin' ? ui.admin : ui.view === 'stock' ? ui.stock : ui.dash;
 
   /* ---------- 내려받기 ---------- */
   function save(name, data, type) {
@@ -353,6 +355,7 @@
   const stepper = (id, label, v, max, help, any) => html`<div class="field"><label for="${id}">${label}</label><div class="step"><button type="button" data-act="step" data-for="${id}" data-d="-1" aria-label="${label} 하나 줄이기">−</button><input type="number" id="${id}" data-in="form" inputmode="${any ? 'decimal' : 'numeric'}" min="0" ${max == null ? '' : html`max="${max}"`} step="${any ? 'any' : '1'}" value="${v}"><button type="button" data-act="step" data-for="${id}" data-d="1" aria-label="${label} 하나 늘리기">+</button></div><small id="${id}-h">${help}</small></div>`;
   const dateField = (id, label, v, help, max) => html`<div class="field"><label for="${id}">${label}</label><input type="date" id="${id}" data-in="form" ${max ? html`max="${max}"` : ''} value="${v || ''}">${help == null ? '' : html`<small id="${id}-h">${help}</small>`}</div>`;
   const textField = (id, label, v, max) => html`<div class="field"><label for="${id}">${label}</label><input type="text" id="${id}" maxlength="${max}" value="${v || ''}" autocomplete="off"></div>`;
+  const pwField = (id, label, help, enter) => html`<div class="field"><label for="${id}">${label}</label><input type="password" id="${id}" maxlength="60" autocomplete="off" ${enter ? html`data-enter="${enter}"` : ''}>${help ? html`<small>${help}</small>` : ''}</div>`;
   const arrow = (label, a, b) => a === b ? '' : html`<br>${label} ${a || '없음'} → <b>${b || '없음'}</b>`;
   /* 기록하기 전과 후에 달라지는 것만 보여 준다 */
   function diff(before, after) {
@@ -362,28 +365,31 @@
   let form = null;
   function openForm(f, title, body, focus, big) {
     form = f;
-    openDlg(title, html`${body}${textField('sBy', '담당자 (안 적어도 됩니다)', ui.by, 40)}<p class="after n" id="sAfter"></p><p class="err" id="sErr" role="alert" hidden></p>`,
-      html`<button class="btn" data-act="closeDlg">취소</button><button class="btn p" data-act="saveForm">기록하기</button>`, big);
+    openDlg(title, html`${body}${f.noBy ? '' : textField('sBy', '담당자 (안 적어도 됩니다)', ui.by, 40)}<p class="after n" id="sAfter"></p><p class="err" id="sErr" role="alert" hidden></p>`,
+      html`<button class="btn" data-act="closeDlg">취소</button><button class="btn ${f.danger ? 'd' : 'p'}" data-act="saveForm">${f.ok || '기록하기'}</button>`, big);
     preview(); const el = $(focus); if (el) { el.focus(); if (el.select) el.select(); }
   }
   function preview() {
     $('sErr').hidden = true;
-    try { show($('sAfter'), form.run().show); } catch (x) { $('sAfter').textContent = x.message; }
+    try { show($('sAfter'), html`${form.run().show}`); } catch (x) { $('sAfter').textContent = x.message; }
   }
+  function fail(msg) { const e = $('sErr'); e.textContent = msg; e.hidden = false; e.scrollIntoView({ block: 'nearest' }); }
   function saveForm() {
-    let r; const by = val('sBy').trim();
-    try { r = form.run(); } catch (x) { const e = $('sErr'); e.textContent = x.message; e.hidden = false; e.scrollIntoView({ block: 'nearest' }); return; }
+    let r; const by = form.noBy ? ui.by : val('sBy').trim();
+    if (form.admin && !boss) return fail('관리자 모드가 끝났습니다. 다시 들어가 주세요');
+    try { r = form.run(); } catch (x) { return fail(x.message); }
     ui.by = by; closeDlg();
     change(r.msg, s => {
       (r.items || []).forEach(x => { const i = s.items.findIndex(y => y.id === x.item.id); if (i < 0) throw new Error('품목을 찾을 수 없습니다'); s.items[i] = x.item; x.logs.forEach(l => HM.log(s, x.item, l, by)); });
       if (r.rep) s.replacements.push(Object.assign({ id: HM.uid('r'), by: by }, r.rep));
-    }, { watch: true });
+      if (r.apply) r.apply(s, by);
+    }, { watch: true, keep: r.keep });
   }
 
   /* 입고. id가 없으면 품목부터 고른다 */
   function openIn(id) {
     const items = HM.state.items;
-    if (!items.length) return toast('먼저 품목을 엑셀로 등록해 주세요', { bad: true });
+    if (!items.length) return toast('등록된 품목이 없습니다. 엑셀을 올리거나 관리자 모드에서 추가해 주세요', { bad: true });
     const f = { id: id || null, auto: true,
       fill() {
         const it = HM.state.items.find(i => i.id === f.id), st = it && it.manage === 'sterile';
@@ -402,7 +408,7 @@
         return { items: [r], msg: it.name + ' ' + q(r.logs[0].qty, it.unit) + ' 입고를 기록했습니다', show: html`${diff(it, r.item)}${dated ? html`<br>유효기간을 비워 두면 이번에 들어온 것은 유효기간 알림이 뜨지 않습니다.` : ''}` };
       } };
     const v = id && view(id);
-    openForm(f, v ? v.name + ' 입고 기록' : '입고 기록', html`${v ? '' : html`<div class="field"><label for="fItem">품목</label><input type="text" id="fItem" data-in="form" list="fItems" autocomplete="off" placeholder="이름을 몇 글자 적고 목록에서 고르세요"><datalist id="fItems">${items.map(i => html`<option value="${i.name}"></option>`)}</datalist><small>목록에 없는 새 품목은 엑셀로 먼저 등록해 주세요</small></div>`}
+    openForm(f, v ? v.name + ' 입고 기록' : '입고 기록', html`${v ? '' : html`<div class="field"><label for="fItem">품목</label><input type="text" id="fItem" data-in="form" list="fItems" autocomplete="off" placeholder="이름을 몇 글자 적고 목록에서 고르세요"><datalist id="fItems">${items.map(i => html`<option value="${i.name}"></option>`)}</datalist><small>목록에 없는 새 품목은 관리자 모드에서 먼저 추가해 주세요</small></div>`}
       <div class="pair">${stepper('fQty', '입고 수량', '', null, '', true)}${dateField('fDate', '입고일', day, '오늘이거나 그 전 날짜', day)}${dateField('fExp', '유효기간', '', '포장에 적힌 날짜. 없으면 비워 두세요')}<div class="field"><label for="fPeriod">사용기간(일)</label><input type="number" id="fPeriod" data-in="form" min="0" step="1" inputmode="numeric"><small>입고일에 더해 청구 예정일을 구합니다</small></div></div>`, v ? 'fQty' : 'fItem');
     f.fill(); preview();
   }
@@ -410,7 +416,7 @@
   /* 처방·검사 건수. 여러 품목을 한 번에 적고, 적는 동안 남는 재고를 바로 보여 준다 */
   function openCase(id) {
     const list = all.filter(v => v.casesLeft != null).sort((a, b) => (b.id === id) - (a.id === id) || a.name.localeCompare(b.name, 'ko'));
-    if (!list.length) return openDlg('처방 건수 입력', empty('건수로 줄어드는 품목이 없습니다', "엑셀 양식의 '1건당 소모량' 칸에 숫자를 적어 올리면, 건수만 적어도 재고가 자동으로 줄어듭니다."), html`<button class="btn" data-act="closeDlg">닫기</button>`);
+    if (!list.length) return openDlg('처방 건수 입력', empty('건수로 줄어드는 품목이 없습니다', "관리자 모드에서 품목의 '1건당 소모량'을 적으면, 건수만 적어도 재고가 자동으로 줄어듭니다."), html`<button class="btn" data-act="closeDlg">닫기</button>`);
     const rowOf = el => document.querySelector('#fRows tr[data-row="' + el.dataset.id + '"]');
     const f = {
       on(el) {
@@ -457,7 +463,7 @@
   /* 장비 소모품 교체 */
   function openReplace(id) {
     const parts = HM.state.parts;
-    if (!parts.length) return toast('먼저 장비 소모품을 엑셀로 등록해 주세요', { bad: true });
+    if (!parts.length) return toast('등록된 장비 소모품이 없습니다. 엑셀을 올리거나 관리자 모드에서 추가해 주세요', { bad: true });
     const groups = new Map(); parts.forEach(p => { if (!groups.has(p.equipment)) groups.set(p.equipment, []); groups.get(p.equipment).push(p); });
     const basis = v => v.cycle + '일 (' + (v.byAvg ? v.count + '회 교체 평균' : '기본 권장 주기') + ')';
     const f = { on() {}, run() {
@@ -488,16 +494,19 @@
     }, v.name + ' 소독 완료', html`<div>${flow(v)}</div>${stepper('sQty', '소독이 끝난 개수', v.cssd, v.cssd, '소독 중인 것 ' + q(v.cssd, v.src.unit))}<div class="pair">${dateField('sDate', '소독한 날', day, null, day)}${dateField('sExp', '새 유효기간', sd ? HM.addDays(day, sd) : '', sd ? '소독한 날부터 ' + sd + '일로 계산했습니다' : '포장에 적은 날짜를 골라 주세요')}</div>`, 'sQty');
   }
 
+  const AD = HM.adminUI({ html, Safe, show, td, q, empty, more, noHit, textField, dateField, pwField, arrow, diff, iv, val, ui, openDlg, closeDlg, openForm, preview, fail, confirmBox, change, toast, render: () => render(), form: () => form, day: () => day });
+  V.admin = () => boss ? AD.view() : AD.locked();
+
   /* ---------- 버튼 동작 ---------- */
   const A = {
-    later: d => toast('[' + d.name + '] 기능은 Step ' + d.step + '에서 열립니다'),
+    bossOn: () => login(() => { location.hash = '#admin'; }), login: doLogin, bossOff: () => lock('관리자 모드를 끝냈습니다'),
     pick: d => { ui.sel = d.id; render(); },
     open: d => { const v = view(d.id); if (v) openDlg('자세히 보기', detail(v), html`<button class="btn" data-act="closeDlg">닫기</button>`); },
     cat: d => { F().cat = d.cat; F().limit = PAGE; render(); },
     tab: d => { F().tab = d.tab; F().limit = PAGE; render(); },
     sort: d => { const f = F(), s = f.sort; f.sort = !s || s.key !== d.key ? { key: d.key, dir: 1 } : s.dir > 0 ? { key: d.key, dir: -1 } : null; render(); },
     more: () => { (ui.view === 'log' ? ui.log : F()).limit += 500; render(); },
-    clearF: () => { ui[ui.view] = fresh(); render(); },
+    clearF: () => { Object.assign(F(), fresh()); render(); },
     closeDlg: closeDlg,
     dl: d => download(d.what, d.ext),
     tpl: d => { const n = (d.kind === 'item' ? '재고_양식' : '장비교체이력_양식') + '.xlsx'; save(n, HM.writeXlsx(HM.template(d.kind)), XLSX); toast(n + ' 파일을 내려받았습니다'); },
@@ -509,12 +518,12 @@
       save(n, HM.backupText(), 'application/json'); render(); toast(n + ' 파일을 내려받았습니다');
     },
     undoBig: () => { const u = HM.lastUndo(); if (!u) return; confirmBox({ title: '되돌릴까요?', body: u.at + '에 한 [' + u.label + '] 하기 전으로 돌아갑니다. 그 뒤에 적은 기록도 함께 사라집니다.', ok: '되돌리기', danger: true }).then(y => { if (!y) return; try { HM.applyUndo(); render(); toast('되돌렸습니다'); } catch (e) { toast(e.message, { bad: true }); } }); },
-    sampleOff: () => confirmBox({ title: '예시를 지울까요?', body: '연습용 품목, 교체 이력, 기록이 모두 지워지고 빈 화면에서 시작합니다. 직접 올린 품목이 있으면 그것도 함께 지워집니다.', ok: '예시 지우기', danger: true }).then(y => { if (y) change('예시를 지웠습니다', s => { s.items = []; s.logs = []; s.parts = []; s.replacements = []; s.sample = false; }, { keep: '예시 지우기' }); }),
+    sampleOff: () => confirmBox({ title: '예시를 지울까요?', body: '연습용 품목, 교체 이력, 기록이 모두 지워지고 빈 화면에서 시작합니다. 직접 올린 품목이 있으면 그것도 함께 지워집니다.', ok: '예시 지우기', danger: true }).then(y => { if (y) change('예시를 지웠습니다', HM.clearData, { keep: '예시 지우기' }); }),
     sampleOn: () => change('예시를 넣었습니다', () => { if (HM.state.items.length || HM.state.parts.length) throw new Error('이미 등록된 품목이 있습니다'); const st = HM.state.settings; HM.state = Object.assign(HM.sample(), { settings: st }); }),
     doImport: () => {
       const p = imp.plan, name = imp.name, skip = imp.skipOld, wipe = imp.wipe; let n = 0;
       closeDlg();
-      const ok = change('', s => { if (wipe) { s.items = []; s.logs = []; s.parts = []; s.replacements = []; s.sample = false; } n = HM.applyPlan(s, p, skip, name); }, { keep: '엑셀 올리기', noUndo: true, quiet: true });
+      const ok = change('', s => { if (wipe) HM.clearData(s); n = HM.applyPlan(s, p, skip, name); }, { keep: '엑셀 올리기', noUndo: true, quiet: true });
       if (ok) { ui.dash = fresh(); ui.stock = fresh(); location.hash = p.kind === 'part' ? '#part' : '#stock'; }
       $('toasts').textContent = '';
       if (ok) toast(HM.fmt(n) + '건을 등록했습니다' + (p.count.error ? '. 오류 ' + p.count.error + '줄은 뺐습니다' : ''));
@@ -525,6 +534,32 @@
     sAgain: d => { const v = view(d.id); if (!v) return; confirmBox({ title: '다시 소독으로 내릴까요?', body: v.name + ' 가운데 유효기간이 지난 것(' + q(v.expired, v.src.unit) + ')을 소독 중으로 옮깁니다.', ok: '소독으로 내리기' }).then(y => { if (!y) return; closeDlg(); change('다시 소독으로 내렸습니다', s => { const i = s.items.findIndex(x => x.id === d.id), r = HM.sterileResend(s.items[i], HM.today()); s.items[i] = r.item; r.logs.forEach(l => HM.log(s, r.item, l, ui.by)); }); }); },
     step: d => { const el = $(d['for']); el.value = Math.min(el.max === '' ? Infinity : Number(el.max), Math.max(0, HM.round((Number(el.value) || 0) + Number(d.d)))); onForm(el); }
   };
+  /* ---------- 관리자 모드 잠금 ----------
+     비밀번호를 맞히면 이 창에서만 열리고, 새로 고치거나 오래 쓰지 않으면 다시 잠긴다 */
+  let after = null;
+  function login(next) {
+    if (boss) return next && next();
+    after = next || null;
+    openDlg('관리자 비밀번호', html`${pwField('pw', '비밀번호', null, 'login')}<p class="err" id="sErr" role="alert" hidden></p><details><summary>비밀번호를 잊었다면</summary><p>[엑셀과 백업]에서 백업 파일을 받은 뒤, 다른 브라우저(크롬을 쓰셨다면 엣지)로 이 프로그램을 여세요. 거기에서는 처음 비밀번호로 들어가 백업을 복원할 수 있습니다.</p></details>`, html`<button class="btn" data-act="closeDlg">취소</button><button class="btn p" data-act="login">들어가기</button>`);
+    $('pw').focus();
+  }
+  function doLogin() {
+    try { HM.auth.check(val('pw')); } catch (x) { fail(x.message); $('pw').select(); return; }
+    const next = after; after = null; boss = true; seen = Date.now(); closeDlg(); render(); if (next) next();
+  }
+  function lock(msg) {
+    boss = false; after = null; imp = null;
+    if ($('dlg').open && (!form || form.admin || !$('sAfter'))) closeDlg();
+    if ($('ask').open) $('ask').close('no');
+    if (ui.view === 'admin') location.hash = '#dash';
+    render(); toast(msg);
+  }
+  const GATED = new Set(['choose', 'restore', 'undoBig', 'sampleOff', 'sampleNew', 'doImport'].concat(Object.keys(AD.actions)));
+  Object.assign(A, AD.actions);
+  const act = (b) => { const k = b.dataset.act, d = Object.assign({}, b.dataset); if (!A[k]) return; const go = () => { try { A[k](d, b); } catch (e) { toast(e.message, { bad: true }); } }; if (GATED.has(k)) login(go); else go(); };
+  ['pointerdown', 'keydown', 'wheel'].forEach(n => document.addEventListener(n, () => { seen = Date.now(); }, { passive: true, capture: true }));
+  setInterval(() => { if (boss && Date.now() - seen > IDLE * 60000) lock(IDLE + '분 동안 쓰지 않아 관리자 모드를 잠갔습니다'); }, 10000);
+
   const onForm = el => { form.on(el); preview(); };
   const reguess = () => { const d = HM.detect(imp.book.sheets[imp.sheet].rows, imp.kind); imp.header = d.header; imp.map = d.map; };
   const I = {
@@ -538,15 +573,15 @@
     iSkip: el => { imp.skipOld = el.checked; drawImport(); },
     iWipe: el => { imp.wipe = el.checked; drawImport(); }
   };
-  document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled && A[b.dataset.act]) A[b.dataset.act](b.dataset, b); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) act(b); });
   document.addEventListener('input', e => { const k = e.target.dataset.in; if ((k === 'q' || k === 'form') && I[k]) I[k](e.target); });
   document.addEventListener('change', e => {
     const t = e.target, k = t.dataset.in;
     if (k && k !== 'q' && k !== 'form' && I[k]) return I[k](t);
-    if (t.id === 'file' && t.files[0]) { takeFile(t.files[0]); t.value = ''; }
-    if (t.id === 'json' && t.files[0]) { restore(t.files[0]); t.value = ''; }
+    if (t.id === 'file' && t.files[0]) { const f = t.files[0]; t.value = ''; login(() => takeFile(f)); }
+    if (t.id === 'json' && t.files[0]) { const f = t.files[0]; t.value = ''; login(() => restore(f)); }
   });
-  $('dlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.step input,.cases,#sBy,#fPeriod,#fMemo') && !e.isComposing) { e.preventDefault(); saveForm(); } });
+  $('dlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.enter && !e.isComposing) { e.preventDefault(); A[e.target.dataset.enter](); } else if (e.key === 'Enter' && e.target.matches('.step input,.cases,#sBy,#fPeriod,#fMemo') && !e.isComposing) { e.preventDefault(); saveForm(); } });
   function restore(file) {
     file.arrayBuffer().then(b => {
       const s = HM.parseBackup(HM.decodeText(new Uint8Array(b)));
@@ -559,7 +594,7 @@
   ['dragover', 'drop'].forEach(n => document.addEventListener(n, e => {
     e.preventDefault(); const z = $('drop'); if (!z) return;
     const on = !!(e.target.closest && e.target.closest('#drop')); z.classList.toggle('over', n === 'dragover' && on);
-    if (n === 'drop' && on && e.dataTransfer.files[0]) takeFile(e.dataTransfer.files[0]);
+    if (n === 'drop' && on && e.dataTransfer.files[0]) { const f = e.dataTransfer.files[0]; login(() => takeFile(f)); }
   }));
   document.addEventListener('dragleave', () => { const z = $('drop'); if (z) z.classList.remove('over'); });
 
