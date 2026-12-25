@@ -75,3 +75,9 @@ TRANSITIONS: tuple[Transition, ...] = (
     Transition(Status.RX_CHANGED, Trigger.CANCEL, Status.CANCELED, needs_reason=True),
     Transition(Status.REJECTED, Trigger.CANCEL, Status.CANCELED, needs_reason=True),
 )
+
+_BY_KEY = {(t.source, t.trigger): t for t in TRANSITIONS}
+
+
+def find_transition(source: Status, trigger: Trigger) -> Transition | None:
+    return _BY_KEY.get((source, trigger))

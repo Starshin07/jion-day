@@ -73,8 +73,9 @@ def db() -> sqlite3.Connection:
 
 def insert(db: sqlite3.Connection, **changes: object) -> None:
     row: dict[str, object] = {
-        "id": "a", "patient_no": "00000001", "patient_name": "연습환자",
-        "exam_name": "SPECTRALIS OCT", "change_kind": "EYE", "eye_before": "OU",
+        "id": "a", "patient_no": "00000001", "patient_key": "00000001", "patient_name": "연습환자",
+        "exam_name": "SPECTRALIS OCT", "exam_key": "oct", "detail": "", "memo": "", "version": 1,
+        "change_kind": "EYE", "eye_before": "OU",
         "eye_after": "OD", "reason": "좌안 촬영 불가", "owner": "검사자1",
         "status": "REQUESTED", "status_since": "2026-01-02T09:00:00+09:00",
         "created_at": "2026-01-02T09:00:00+09:00", "patient_state": "WAITING",
@@ -108,14 +109,17 @@ def test_same_patient_same_exam_only_one_open(db: sqlite3.Connection) -> None:
     insert(db)
     with pytest.raises(sqlite3.IntegrityError):
         insert(db, id="b", status="REJECTED")
-    insert(db, id="c", exam_name="안저촬영")
+    insert(db, id="c", exam_key="안저촬영")
     insert(db, id="d", status="SENT", closed_at="2026-01-02T09:30:00+09:00")
 
 
 def test_same_alert_is_stored_once_and_goes_with_ticket(db: sqlite3.Connection) -> None:
     insert(db)
-    alert = ("a", "OVERDUE", "2026-01-02T09:00:00+09:00", 0, "2026-01-02T09:05:00+09:00")
-    sql = "INSERT INTO alert (ticket_id, kind, status_since, sequence, fired_at) VALUES (?,?,?,?,?)"
+    alert = ("a", "OVERDUE", "OWNER", "2026-01-02T09:00:00+09:00", 0, "2026-01-02T09:05:00+09:00")
+    sql = (
+        "INSERT INTO alert (ticket_id, kind, audience, status_since, sequence, fired_at) "
+        "VALUES (?,?,?,?,?,?)"
+    )
     db.execute(sql, alert)
     with pytest.raises(sqlite3.IntegrityError):
         db.execute(sql, alert)

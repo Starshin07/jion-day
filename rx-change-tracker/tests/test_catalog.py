@@ -1,0 +1,82 @@
+"""검사·사유·직원 목록을 현장에서 고치기."""
+
+from dataclasses import replace
+
+import pytest
+
+from rx_tracker.core.errors import CatalogConflict, InvalidInput, NotAllowed
+from rx_tracker.core.model import CatalogKind
+
+from .conftest import DESK, KIM, OCT_RIGHT, Hospital
+
+
+def names(hospital: Hospital, kind: CatalogKind = CatalogKind.EXAM, parent: int | None = None,
+          hidden: bool = False) -> list[str]:
+    return [i.name for i in hospital.catalog.items(kind, parent, hidden)]
+
+
+def test_starts_with_two_exams(hospital: Hospital) -> None:
+    assert names(hospital) == ["SPECTRALIS OCT", "시야검사"]
+    oct_id = hospital.catalog.items(CatalogKind.EXAM)[0].id
+    assert "매체 혼탁" in names(hospital, CatalogKind.REASON, oct_id)
+
+
+def test_add_rename_reorder_hide(hospital: Hospital) -> None:
+    fundus = hospital.catalog.add(DESK, CatalogKind.EXAM, " 안저촬영 ")
+    hospital.catalog.rename(DESK, fundus.id, "안저 촬영")
+    ids = [i.id for i in hospital.catalog.items(CatalogKind.EXAM)]
+    hospital.catalog.reorder(DESK, [ids[2], ids[0], ids[1]])
+    assert names(hospital) == ["안저 촬영", "SPECTRALIS OCT", "시야검사"]
+    hospital.catalog.set_hidden(DESK, ids[0], True)
+    assert names(hospital) == ["안저 촬영", "시야검사"]
+    assert names(hospital, hidden=True) == ["안저 촬영", "SPECTRALIS OCT", "시야검사"]
+    hospital.catalog.set_hidden(DESK, ids[0], False)
+    assert names(hospital) == ["안저 촬영", "SPECTRALIS OCT", "시야검사"]
+
+
+def test_reasons_belong_to_one_exam(hospital: Hospital) -> None:
+    first, second = hospital.catalog.items(CatalogKind.EXAM)
+    hospital.catalog.add(DESK, CatalogKind.REASON, "산동 안 됨", first.id)
+    hospital.catalog.add(DESK, CatalogKind.REASON, "산동 안 됨", second.id)
+    with pytest.raises(CatalogConflict):
+        hospital.catalog.add(DESK, CatalogKind.REASON, "산동  안됨", first.id)
+    with pytest.raises(InvalidInput):
+        hospital.catalog.add(DESK, CatalogKind.REASON, "산동 안 됨")
+
+
+def test_same_name_is_refused_even_if_hidden(hospital: Hospital) -> None:
+    exam = hospital.catalog.items(CatalogKind.EXAM)[1]
+    hospital.catalog.set_hidden(DESK, exam.id, True)
+    with pytest.raises(CatalogConflict, match="숨긴 목록"):
+        hospital.catalog.add(DESK, CatalogKind.EXAM, "시야 검사")
+
+
+def test_reorder_refuses_outdated_list(hospital: Hospital) -> None:
+    ids = [i.id for i in hospital.catalog.items(CatalogKind.EXAM)]
+    hospital.catalog.add(DESK, CatalogKind.EXAM, "각막지형도")
+    with pytest.raises(CatalogConflict, match="다른 PC"):
+        hospital.catalog.reorder(DESK, ids[::-1])
+
+
+def test_only_desk_can_change_lists(hospital: Hospital) -> None:
+    with pytest.raises(NotAllowed):
+        hospital.catalog.add(KIM, CatalogKind.STAFF, "신검사")
+    hospital.catalog.add(DESK, CatalogKind.STAFF, "신검사")
+    assert names(hospital, CatalogKind.STAFF) == ["신검사"]
+
+
+def test_change_reaches_other_pcs(hospital: Hospital) -> None:
+    before = hospital.tickets.snapshot(KIM)
+    assert before is not None
+    hospital.catalog.add(DESK, CatalogKind.EXAM, "각막지형도")
+    assert hospital.tickets.snapshot(KIM, before.revision) is not None
+
+
+def test_exam_not_in_list_can_be_typed_and_old_records_keep_their_name(hospital: Hospital) -> None:
+    typed = hospital.tickets.create(KIM, "1", "", replace(OCT_RIGHT, exam_name="ERG"))
+    assert typed.change.exam_name == "ERG"
+    listed = hospital.tickets.create(KIM, "2", "", replace(OCT_RIGHT, exam_name="시야 검사"))
+    assert listed.change.exam_name == "시야검사"
+    hospital.catalog.rename(DESK, hospital.catalog.items(CatalogKind.EXAM)[1].id, "험프리 시야")
+    kept = hospital.engine.repository.get(listed.id)
+    assert kept is not None and kept.change.exam_name == "시야검사"

@@ -1,13 +1,14 @@
-"""core 가 바깥(저장소·알림·아미스)에 요구하는 약속. 바깥 부품은 이 모양만 맞추면 갈아 끼울 수 있다."""
+"""core 가 바깥(저장소·아미스)에 요구하는 약속. 바깥 부품은 이 모양만 맞추면 갈아 끼울 수 있다."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Protocol
 
 from .fsm import Trigger
-from .model import Alert, Eye, HistoryEntry, Ticket
+from .model import Alert, Audience, CatalogItem, CatalogKind, Eye, HistoryEntry, Ticket
 
 
 class Clock(Protocol):
@@ -16,40 +17,57 @@ class Clock(Protocol):
         ...
 
 
-class Notifier(Protocol):
-    def notify(self, alert: Alert, ticket: Ticket) -> None: ...
+class Repository(Protocol):
+    def transaction(self) -> AbstractContextManager[None]:
+        """안에서 한 일은 모두 저장되거나 모두 없던 일이 된다. 쓰기는 이 안에서만 할 수 있다.
 
-
-class TicketRepository(Protocol):
-    def add(self, ticket: Ticket, entry: HistoryEntry) -> None:
-        """새 건 저장. 티켓과 기록은 함께 저장되거나 함께 실패한다."""
+        한 번에 하나씩만 들어가므로, 안에서 읽은 값은 쓸 때까지 바뀌지 않는다.
+        """
         ...
 
-    def save(self, ticket: Ticket, entry: HistoryEntry) -> None: ...
+    def revision(self) -> int:
+        """무엇이든 저장될 때마다 늘어난다. 다른 PC 가 새로 받을 것이 있는지 확인하는 값."""
+        ...
+
+    def add_ticket(self, ticket: Ticket) -> None: ...
+
+    def update_ticket(self, ticket: Ticket) -> None: ...
 
     def get(self, ticket_id: str) -> Ticket | None: ...
 
-    def find_open(self, patient_no: str, exam_name: str) -> Ticket | None:
-        """같은 환자, 같은 검사로 진행 중인 건. 중복 등록 확인용."""
-        ...
+    def find_open(self, patient_no: str, exam_name: str) -> Ticket | None: ...
 
     def list_open(self) -> list[Ticket]: ...
 
     def list_closed(self, since: datetime) -> list[Ticket]: ...
 
-    def history(self, ticket_id: str) -> list[HistoryEntry]: ...
+    def add_history(self, entry: HistoryEntry) -> None: ...
 
-    def add_alert(self, alert: Alert) -> bool:
-        """이미 울린 알림이면 저장하지 않고 False."""
+    def history(self, ticket_id: str) -> list[HistoryEntry]:
+        """오래된 것부터."""
         ...
 
-    def last_alert(self, ticket_id: str) -> Alert | None: ...
+    def add_alert(self, alert: Alert) -> None: ...
 
-    def ack_alerts(self, ticket_id: str, at: datetime) -> None: ...
+    def current_alerts(self) -> list[tuple[Alert, Ticket]]:
+        """지금 단계에서 울린 알림. 같은 일이 여러 번 울렸으면 마지막 것만."""
+        ...
+
+    def ack_alerts(self, ticket_id: str, audiences: Collection[Audience], at: datetime) -> None: ...
+
+    def catalog(self) -> list[CatalogItem]:
+        """숨긴 것까지 모두, 보이는 순서대로."""
+        ...
+
+    def add_catalog_item(self, kind: CatalogKind, name: str, parent_id: int | None) -> CatalogItem:
+        """맨 뒤에 붙인다."""
+        ...
+
+    def update_catalog_item(self, item: CatalogItem) -> None: ...
 
     def delete_closed_before(self, cutoff: datetime) -> int: ...
 
-    def backup(self) -> None: ...
+    def backup(self, now: datetime, delete_before: datetime) -> None: ...
 
 
 # --- 아미스 연결 -----------------------------------------------------------
@@ -57,7 +75,7 @@ class TicketRepository(Protocol):
 
 class Capability(StrEnum):
     READ_PATIENT = "READ_PATIENT"  # 지금 화면의 환자를 읽어 빠른 등록 칸을 채운다
-    DETECT_STATUS = "DETECT_STATUS"  # 전달·처방완료·변경불가를 알아챈다
+    DETECT_STATUS = "DETECT_STATUS"  # 사람이 연 처방목록을 읽어 처방이 바뀌었는지 비교한다
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,15 +89,19 @@ class PatientHint:
 
 @dataclass(frozen=True, slots=True)
 class AmisSignal:
-    """아미스에서 '이런 일이 일어난 것 같다'는 신호. 상태를 직접 바꾸지 않는다."""
+    """아미스에서 '이런 일이 일어난 것 같다'는 신호. 상태를 직접 바꾸지 않는다.
+
+    읽지 못한 값은 None 으로 둔다. 짐작해서 채우면 안 된다.
+    """
 
     trigger: Trigger
-    detected_at: datetime
     adapter: str
     confidence: float  # 0~1. 글자를 얼마나 확실히 읽었는지
     patient_no: str | None = None
     exam_name: str | None = None
     eye_after: Eye | None = None
+    prescribed_on: date | None = None  # 새 처방의 날짜
+    original_canceled: bool | None = None  # 기존 처방이 없어졌거나 취소됐는지
     raw_text: str = ""  # 확인 창에 보여 줄 원문. 저장하지 않는다
 
 
