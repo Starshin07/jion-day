@@ -164,6 +164,8 @@ def style_sheet(t: Theme, scale: float = 1.0) -> str:
     QComboBox QAbstractItemView {{ background: {t.surface}; border: 1px solid {t.line};
                                    selection-background-color: {t.raised};
                                    selection-color: {t.text}; }}
+    QPlainTextEdit {{ background: {t.surface}; border: 1px solid {t.line}; border-radius: 6px;
+                      padding: 4px; font-size: {px(12)}; color: {t.muted}; }}
     QListWidget {{ background: {t.surface}; border: 1px solid {t.line}; border-radius: 6px;
                    outline: none; padding: 4px; }}
     QListWidget::item {{ padding: {px(7)} {px(8)}; border-radius: 4px; }}

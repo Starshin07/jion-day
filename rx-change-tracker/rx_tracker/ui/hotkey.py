@@ -29,18 +29,21 @@ class HotkeyApi(Protocol):
 
 
 class WindowsApi:
+    def __init__(self, number: int = _ID) -> None:
+        self._number = number
+
     def register(self, modifiers: int, key: int) -> bool:
         if sys.platform != "win32":
             return False
         import ctypes
 
-        return bool(ctypes.windll.user32.RegisterHotKey(None, _ID, modifiers | _NO_REPEAT, key))
+        return bool(ctypes.windll.user32.RegisterHotKey(None, self._number, modifiers | _NO_REPEAT, key))
 
     def unregister(self) -> None:
         if sys.platform == "win32":
             import ctypes
 
-            ctypes.windll.user32.UnregisterHotKey(None, _ID)
+            ctypes.windll.user32.UnregisterHotKey(None, self._number)
 
 
 class Hotkey(QAbstractNativeEventFilter):
@@ -49,6 +52,10 @@ class Hotkey(QAbstractNativeEventFilter):
         self._on_press = on_press
         self._api = api or WindowsApi()
         self._active = False
+
+    @property
+    def active(self) -> bool:
+        return self._active
 
     def use(self, combo: str) -> bool:
         """빈 글자면 끈다. 다른 프로그램이 이미 쓰는 단축키면 False."""

@@ -7,7 +7,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QObject, QPoint, Qt, QTimer
+from PySide6.QtCore import QLockFile, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
 )
 
+from .. import trouble_log
 from ..adapters import build
 from ..core.errors import TrackerError
 from ..core.events import MaintenanceFailed, SignalNeedsConfirm
@@ -32,6 +33,7 @@ from . import texts
 from .actions import Actions
 from .amis_link import AmisLink
 from .board import Board
+from .checkup import CheckupDialog, examine, report
 from .dialogs import Dialog, NoticeDialog
 from .hotkey import COMBOS, Hotkey
 from .local_settings import LocalSettings
@@ -46,6 +48,7 @@ from .widgets import app_icon, choice, label
 log = logging.getLogger(__name__)
 
 NAME = "처방변경 추적"
+LOGS = "logs"
 MINI_ROLES = (Role.EXAMINER, Role.SOLO)
 
 
@@ -199,7 +202,20 @@ class Desk(QObject):
             )
         else:
             self.menu.addAction("연습하기", self.app.open_practice)
+            self.menu.addAction("PC 점검", self.open_checkup)
             self.menu.addAction("프로그램 끝내기", self.app.ask_quit)
+
+    def open_checkup(self) -> None:
+        dialog = CheckupDialog(
+            lambda: examine(self.app.data_dir, self.local.hotkey if self.hotkey.active else ""),
+            self.app.log_dir,
+            self.actions.theme,
+        )
+        self.actions.open(dialog, lambda: self._copy_checkup(dialog.text))
+
+    def _copy_checkup(self, text: str) -> None:
+        QApplication.clipboard().setText(text)
+        self.session.said.emit(Notice("점검 결과를 복사했습니다."))
 
     # --- 설정 ----------------------------------------------------------------
 
@@ -327,10 +343,14 @@ class Desk(QObject):
 
 
 class App(QObject):
+    surprised = Signal()  # 다른 실행 흐름에서 난 오류도 화면 쪽 차례에 맞춰 알린다
+
     def __init__(self, engine: Engine, data_dir: Path) -> None:
         super().__init__()
         self.engine = engine
         self.practice: Practice | None = None
+        self.data_dir = data_dir
+        self.log_dir = data_dir / LOGS
         self._practice_folder = data_dir / "practice"
         erase(self._practice_folder)  # 연습 중에 꺼졌으면 남아 있다
         self.local_path = data_dir / "this-pc.json"
@@ -345,6 +365,8 @@ class App(QObject):
         self.tray.messageClicked.connect(self._toast_clicked)
         self.tray.activated.connect(lambda: self.desks[0].show_board() if self.desks else None)
         engine.bus.subscribe(MaintenanceFailed, lambda event: self._warn(event.message))
+        self.surprised.connect(self._tell_surprise)
+        trouble_log.on_surprise(self.surprised.emit)
         for interval, action in ((1000, self._second), (2000, self._engine_tick), (600, self._pulse)):
             timer = QTimer(self)
             timer.timeout.connect(action)
@@ -460,6 +482,14 @@ class App(QObject):
         for desk in self.desks[:1]:
             desk.session.said.emit(Notice(text, problem=True))
 
+    def _tell_surprise(self) -> None:
+        text = (
+            "예상하지 못한 문제가 생겼습니다. 방금 누른 것이 목록에 반영됐는지 확인해 주세요. "
+            "되풀이되면 '메뉴 → PC 점검'을 열어 알려 주세요."
+        )
+        for desk in self.desks[:1]:
+            desk.session.said.emit(Notice(text, problem=True))
+
     def ask_quit(self) -> None:
         if self._quit_dialog is not None:
             self._quit_dialog.raise_()
@@ -483,6 +513,8 @@ class App(QObject):
             desk.close()
         self.tray.hide()
         self.engine.close()
+        trouble_log.on_surprise(None)
+        log.info("끝냄")
         QApplication.quit()
 
 
@@ -494,7 +526,10 @@ def default_data_dir() -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=default_data_dir(), help="자료를 둘 폴더")
-    data_dir: Path = parser.parse_args().data
+    parser.add_argument("--check", type=Path, help="점검 결과를 이 파일에 쓰고 끝낸다")
+    options = parser.parse_args()
+    data_dir: Path = options.data
+    trouble_log.install(data_dir / LOGS)
 
     qt = QApplication(sys.argv[:1])
     qt.setApplicationName(NAME)
@@ -510,8 +545,15 @@ def main() -> int:
             return 0
         engine = open_engine(data_dir)
     except (OSError, TrackerError) as error:
+        log.critical("켤 수 없음", exc_info=error)
         QMessageBox.critical(None, NAME, f"프로그램을 켤 수 없습니다.\n\n{error}")
         return 1
+
+    if options.check is not None:
+        engine.tickets.tick()
+        options.check.write_text(report(examine(data_dir), data_dir / LOGS), encoding="utf-8")
+        engine.close()
+        return 0
 
     app = App(engine, data_dir)
     local = LocalSettings.load(app.local_path)

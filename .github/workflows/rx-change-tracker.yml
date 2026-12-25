@@ -32,10 +32,23 @@ jobs:
       - name: 실행 파일 만들기
         run: cmd /c "build_exe.bat < nul"
 
+      - name: 실행 파일을 켜서 확인하기
+        shell: bash
+        env:
+          RX_EXE: ${{ github.workspace }}\rx-change-tracker\dist\RxChangeTracker.exe
+          RX_SHOTS: ${{ github.workspace }}\rx-change-tracker\dist
+        run: |
+          python -X utf8 -m pytest -q -s --no-header tests/test_windows_exe.py > exe.txt 2>&1 && kind=notice || kind=error
+          cat exe.txt
+          # 결과 글을 깃허브 실행 화면의 맨 위에서도 볼 수 있게 한다
+          text=$(tail -n 40 exe.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::$kind title=exe::$text"
+          [ "$kind" = notice ]
+
       - name: 실행 파일 올리기
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: RxChangeTracker
           path: rx-change-tracker/dist/
-          if-no-files-found: error
           retention-days: 14

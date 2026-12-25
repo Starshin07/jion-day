@@ -17,6 +17,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QWidget
 
+from rx_tracker import trouble_log
 from rx_tracker.adapters.manual import ManualAdapter
 from rx_tracker.core.fsm import Status, Trigger
 from rx_tracker.core.model import CatalogKind, ChangeKind, Eye, RxChange, Ticket
@@ -25,6 +26,7 @@ from rx_tracker.core.roles import Role
 from rx_tracker.core.settings import SharedSettings
 from rx_tracker.ui.app import App, Desk
 from rx_tracker.ui.catalog_dialog import CatalogDialog
+from rx_tracker.ui.checkup import CheckupDialog, examine
 from rx_tracker.ui.dialogs import HandOverDialog, ReasonDialog
 from rx_tracker.ui.hotkey import Hotkey
 from rx_tracker.ui.local_settings import LocalSettings
@@ -1111,3 +1113,51 @@ def test_nurse_pc_ignores_signals_it_cannot_act_on(room: Room) -> None:
     room.hospital.request(no=NO)
     desk.link.arrived.emit(AmisSignal(Trigger.COMPLETE, "screen", 0.99, NO))
     assert desk.actions.dialog is None
+
+
+# --- PC 점검과 문제 알림 -----------------------------------------------------
+
+
+def test_checkup_shows_and_copies(room: Room) -> None:
+    desk = room.sit(Role.RECEPTION, "박접수")
+    room.second(seconds=1)  # 첫 백업
+    room.app.log_dir.mkdir()
+    (room.app.log_dir / "trouble.log").write_text("지난 문제\n", encoding="utf-8")
+    desk.open_checkup()
+    settle()
+    dialog = desk.actions.dialog
+    assert isinstance(dialog, CheckupDialog)
+    text = shown_text(dialog)
+    assert "저장 폴더" in text and "마지막 " in text and "단축키" in text
+    assert "지난 문제" in dialog.log.toPlainText()
+    press(dialog, "점검 결과 복사")
+    copied = QApplication.clipboard().text()
+    assert copied.startswith("처방변경 추적 ") and "[됨] 백업" in copied and "지난 문제" in copied
+
+
+def test_checkup_finds_what_is_wrong(room: Room, tmp_path: Path) -> None:
+    blocked = tmp_path / "막힌 곳"
+    blocked.write_text("", encoding="utf-8")
+    found = {f.name: f for f in examine(blocked, keys=FakeKeys(taken=0x4E))}
+    assert not found["저장 폴더"].ok and "쓸 수 없습니다" in found["저장 폴더"].detail
+    assert not found["백업"].ok
+    assert found["단축키"].ok and "Ctrl + Alt + N" not in found["단축키"].detail
+    held = {f.name: f for f in examine(tmp_path, "ctrl+alt+n", FakeKeys(taken=0x4E))}
+    assert "Ctrl + Alt + N (지금 쓰는 중)" in held["단축키"].detail
+
+
+def test_unexpected_error_in_a_button_is_told(room: Room, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.excepthook", trouble_log._surprise)
+    desk = room.sit(Role.RECEPTION, "박접수")
+    room.hospital.request()
+    room.second(seconds=1)
+
+    def broken(*_: object) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(room.hospital.tickets, "move", broken)
+    press(desk.board, "간호사 전달함")
+    assert "예상하지 못한 문제가 생겼습니다" in shown_text(desk.board)
+    monkeypatch.undo()
+    press(desk.board, "간호사 전달함")  # 프로그램은 계속 쓸 수 있다
+    assert only_ticket(room).status == Status.NURSE_NOTIFIED
