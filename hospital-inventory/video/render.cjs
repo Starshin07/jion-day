@@ -1,0 +1,15 @@
+// 녹화한 화면과 목소리로 영상을 만든다.  사용법: node render.cjs 작업폴더 [찍어볼 초,초,...]
+const { chromium } = require('playwright'), fs = require('fs'), path = require('path'), { execFileSync } = require('child_process');
+const OUT = path.resolve(process.argv[2] || 'work'), FPS = 30, N = 4, only = process.argv[3];
+const d = JSON.parse(fs.readFileSync(OUT + '/scenes.json')), vf = OUT + '/voice/dur.json', dur = fs.existsSync(vf) ? JSON.parse(fs.readFileSync(vf)) : null;
+let i = 0; for (const s of d.scenes) for (const l of s.lines) { l.dur = dur ? dur[i] : .4 + l.say.replace(/\s/g, '').length / 5.6; i++; }
+(async () => {
+  const b = await chromium.launch({ args: ['--allow-file-access-from-files'] }), page = async () => { const p = await b.newPage({ viewport: { width: 1920, height: 1080 } }); p.on('pageerror', e => { console.log('✗', e.message); process.exit(1); }); await p.goto('file://' + encodeURI(path.join(__dirname, 'stage.html'))); return [p, await p.evaluate(([x, y]) => init(x, y), [d, 'file://' + encodeURI(OUT) + '/'])]; };
+  const [p0, plan] = await page(); fs.writeFileSync(OUT + '/plan.json', JSON.stringify(plan)); console.log('길이', plan.total.toFixed(1) + '초');
+  if (only) { fs.rmSync(OUT + '/peek', { recursive: true, force: true }); fs.mkdirSync(OUT + '/peek'); const ts = only === 'lines' ? plan.lines.map(l => l[1] - .3) : only.split(',').map(Number); for (const t of ts) { await p0.evaluate(async t => { seek(t); await ready(); }, t); await p0.screenshot({ path: OUT + '/peek/' + t.toFixed(2).padStart(7, '0') + '.jpg', type: 'jpeg', quality: 88 }); } await b.close(); return; }
+  fs.rmSync(OUT + '/frames', { recursive: true, force: true }); fs.mkdirSync(OUT + '/frames'); const F = Math.round(plan.total * FPS), list = []; let drawn = 0;
+  const pages = [p0].concat(await Promise.all(Array.from({ length: N - 1 }, async () => (await page())[0])));
+  const CH = 150; let next = 0; await Promise.all(pages.map(async p => { while (next < F) { const from = next; next += CH; let key = null, file = null; for (let f = from; f < Math.min(F, from + CH); f++) { const k = await p.evaluate(async t => { const k = seek(t); await ready(); return k; }, f / FPS); if (k !== key) { key = k; file = 'f' + String(f).padStart(5, '0') + '.jpg'; drawn++; await p.screenshot({ path: OUT + '/frames/' + file, type: 'jpeg', quality: 94 }); } list[f] = file; } } }));
+  await b.close(); let txt = ''; for (let f = 0; f < F;) { let g = f; while (g < F && list[g] === list[f]) g++; txt += "file '" + list[f] + "'\nduration " + ((g - f) / FPS).toFixed(6) + '\n'; f = g; } txt += "file '" + list[F - 1] + "'\n"; fs.writeFileSync(OUT + '/frames/list.txt', txt); console.log('장면', F, '중 새로 그림', drawn);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', OUT + '/frames/list.txt', '-vf', 'fps=' + FPS + ',scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-tune', 'animation', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-t', String(F / FPS), OUT + '/picture.mp4'], { stdio: 'inherit' });
+})();

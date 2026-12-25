@@ -49,6 +49,16 @@
 | `src/admin-ui.js` | 관리자 화면 |
 | `src/app.js`, `src/style.css` | 화면 |
 | `design/preview.html` | 0단계 디자인 시안 |
+| `video/` | 처음 쓰는 분을 위한 안내 영상의 대본(`script.cjs`)과 만드는 도구 |
 
 `src` 를 고친 뒤 `node build.mjs` 로 `병원물품관리.html` 을 다시 만들고, `node tests/step1.cjs`, `node tests/step2.cjs`, `node tests/step3.cjs` 로 점검합니다.
 함께 담은 것: IBM Plex Sans KR 글꼴(SIL OFL 1.1), fflate(MIT).
+
+안내 영상을 다시 만들 때는 `video` 폴더에서 아래 순서로 합니다. `작업폴더` 는 저장소 밖의 빈 폴더로 정합니다. (`pip install supertonic soundfile` 과 ffmpeg 필요)
+
+```
+node record.cjs 작업폴더                 # 대본대로 화면 찍기
+python voice.py 작업폴더                 # 남자 1번(M1) 목소리로 읽기
+node render.cjs 작업폴더                 # 자막과 확대를 넣어 화면 만들기
+python mix.py 작업폴더 안내영상.mp4      # 소리 합치기
+```

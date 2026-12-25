@@ -1,0 +1,112 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>안내 영상 무대</title>
+<style>
+@font-face{font-family:'Plex KR';font-weight:400;src:url(../src/fonts/plex-Regular.woff2)}
+@font-face{font-family:'Plex KR';font-weight:600;src:url(../src/fonts/plex-SemiBold.woff2)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1920px;height:1080px;overflow:hidden;background:#D3DCE5;color:#14212E;font:400 40px/1.45 'Plex KR',sans-serif;word-break:keep-all}
+#top{position:absolute;left:0;top:0;width:1920px;height:72px;background:#16324F;color:#fff;display:flex;align-items:center;padding:0 48px;z-index:5}
+#top b{font-weight:600;font-size:34px}#top i{font-style:normal;color:#F5B93A;font-weight:600;font-size:34px;margin-right:20px}
+#dots{margin-left:auto;display:flex;gap:10px}#dots span{width:56px;height:8px;background:#3E5B78}#dots .on{background:#F5B93A}#dots .past{background:#9FB4C8}
+#area{position:absolute;left:0;top:72px;width:1920px;height:828px;overflow:hidden}
+#win{position:absolute;left:0;top:0;transform-origin:0 0;outline:1px solid #8FA3B6}
+#win img{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+#fx,#cur{position:absolute;left:0;top:0;width:1920px;height:828px}
+#cap{position:absolute;left:0;top:900px;width:1920px;height:180px;background:#0F2438;color:#fff;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 110px;font-size:46px;line-height:1.42;z-index:5;text-wrap:balance}
+.k{font-weight:600;background:#fff;color:#16324F;padding:0 14px 3px;border-radius:5px;margin:0 3px;white-space:nowrap}
+.card{position:absolute;left:0;top:0;width:1920px;height:900px;background:#16324F;color:#fff;z-index:6;overflow:hidden}
+.full{height:1080px;z-index:7}
+#title h1{position:absolute;left:120px;top:262px;font-size:104px;line-height:1.2;font-weight:600}
+#title p{position:absolute;left:124px;top:560px;font-size:46px;color:#C9D8E6}
+#title img{position:absolute;left:1010px;top:170px;width:1177px;height:560px;object-fit:cover;object-position:0 0;border:10px solid #0F2438;border-right:0}
+#chap ol{list-style:none;position:absolute;left:1120px;top:210px;font-size:38px;color:#7F9AB4}#chap li{height:94px;display:flex;gap:28px;align-items:center}#chap li b{width:34px;font-weight:600}#chap li.on{color:#fff;font-weight:600}#chap li.on b{color:#F5B93A}#chap li.past{color:#B4C5D6}
+#chap .n{position:absolute;left:120px;top:300px;font-size:200px;line-height:1;font-weight:600;color:#F5B93A}#chap h2{position:absolute;left:120px;top:540px;width:900px;font-size:76px;line-height:1.3;font-weight:600}
+#file{background:#7F97AD}#file .ic{position:absolute;left:810px;top:270px;width:300px;text-align:center;font-size:36px;padding:26px 0 18px;border-radius:8px}#file .ic svg{width:150px;display:block;margin:0 auto 14px}
+#end h2{position:absolute;left:120px;top:110px;font-size:64px;font-weight:600}#end div{position:absolute;left:120px;width:1680px;height:176px;background:#21456A;display:flex;align-items:center;padding:0 56px;font-size:56px}#end div span{width:560px;color:#C9D8E6}#end div b{font-weight:600}
+[hidden]{display:none!important}
+</style>
+<div id="top"><i></i><b></b><div id="dots"></div></div>
+<div id="area"><div id="win"><img id="im0"><img id="im1"></div><svg id="fx"></svg><svg id="cur"></svg></div>
+<div id="title" class="card"><h1>병원 물품관리<br>프로그램</h1><p>처음 쓰는 분을 위한 안내</p><img></div>
+<div id="chap" class="card full"><div class="n"></div><h2></h2><ol></ol></div>
+<div id="file" class="card"><div class="ic"><svg viewBox="0 0 60 72"><path d="M4 2h36l16 16v52H4z" fill="#fff"/><path d="M40 2l16 16H40z" fill="#C5D0DB"/><path d="M4 48h52v22H4z" fill="#1D5C9E"/><text x="30" y="64" font-size="15" font-weight="600" fill="#fff" text-anchor="middle" font-family="Plex KR">HTML</text></svg>병원물품관리</div><svg id="fcur" style="position:absolute;left:0;top:0;width:1920px;height:900px"></svg></div>
+<div id="end" class="card"><h2>이 세 가지만 기억하세요</h2><div style="top:240px"><span>물품을 쓰면</span><b>처방 건수 입력</b></div><div style="top:446px"><span>물건이 들어오면</span><b>입고 기록</b></div><div style="top:652px"><span>소모품을 갈면</span><b>교체 기록</b></div></div>
+<div id="cap"></div>
+<script>
+'use strict';
+const $ = i => document.getElementById(i), W = 1920, H = 828, ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2, lin = x => Math.max(0, Math.min(1, x));
+let D, S0, lines = [], imgs = [], cams = [], curs = [], marks = [], names = [];
+const CARD = 1.9, PRE = .25, GAP = .5;
+/* 말 길이에 맞춰 모든 동작의 시각을 정한다 */
+function plan(d) {
+  D = d; S0 = Math.min(1840 / d.vw, 800 / d.vh); let t = 0; names = d.scenes.filter(s => s.name).map(s => s.name); let last = d.first; const clicks = [], voice = [];
+  cams.push({ t: -9, v: full() }); let i = 0;
+  d.scenes.forEach(s => {
+    const no = s.name ? names.indexOf(s.name) + 1 : 0, s0 = t; if (no) { t += CARD; } else t += .4;
+    s.lines.forEach((l, li) => {
+      const dur = l.dur, sp = t + PRE, at = a => { if (typeof a === 'number') return sp + a * dur; const k = l.say.indexOf(a); if (k < 0) throw new Error('대본에 없는 말: ' + a + ' / ' + l.say); return sp + k / l.say.length * dur; };
+      let end = sp + dur + GAP; const L = { t: t, sp: sp, dur: dur, cap: l.cap, say: l.say, no: no, card: l.card || s.card, chap: no && !li ? s0 : null, at: at };
+      voice.push({ i: i++, t: sp }); marks.push({ t: t, rects: [] });
+      l.ev.map((e, n) => [Math.max(at(e.at) + e.off, e.up ? sp + .3 : 0), n, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).forEach(([w, , e]) => {
+        if (e.k === 'img') { if (e.src !== last) { imgs.push({ t: w, src: e.src, cut: e.cut }); last = e.src; } }
+        if (e.k === 'cam') cams.push({ t: w, v: view(e) });
+        if (e.k === 'mark') marks.push({ t: w, rects: e.rects });
+        if (e.k === 'cur') { curs.push({ t: w, x: e.x, y: e.y }); clicks.push(w); }
+        end = Math.max(end, w + (e.k === 'mark' && !e.rects.length ? 0 : 1.5));
+      });
+      if (l.card === 'file') { L.dbl = at('두 번'); clicks.push(L.dbl, L.dbl + .22); L.open = L.dbl + .5; end = Math.max(end, L.open + 2); }
+      L.end = t = end; lines.push(L);
+    });
+    if (s.card === 'end') { t += 1.2; lines[lines.length - 1].end = t; }
+  });
+  for (const a of [imgs, cams, curs, marks]) a.sort((x, y) => x.t - y.t);
+  return { total: t, voice: voice, clicks: clicks, lines: lines.map(l => [l.t, l.end, l.cap]) };
+}
+function full() { return { s: S0, x: (W - D.vw * S0) / 2, y: (H - D.vh * S0) / 2 }; }
+function view(e) {
+  if (!e.rect) return full(); const [x, y, w, h] = e.rect, s = Math.max(S0, Math.min(e.z * S0, .95 * W / w, .95 * H / h)), fit = (size, len, c) => size <= len ? (len - size) / 2 : Math.min(24, Math.max(len - size - 24, len / 2 - c));
+  return { s: s, x: fit(D.vw * s, W, (x + w / 2) * s), y: fit(D.vh * s, H, (y + h / 2) * s) };
+}
+const idx = (a, t) => { let k = -1; for (let i = 0; i < a.length && a[i].t <= t; i++) k = i; return k; };
+function cam(t) { let v = cams[0].v; for (let i = 1; i < cams.length; i++) { const c = cams[i], a = ease((t - c.t + .15) / .8); if (a <= 0) break; v = { s: v.s + (c.v.s - v.s) * a, x: v.x + (c.v.x - v.x) * a, y: v.y + (c.v.y - v.y) * a }; } return v; }
+const ARROW = 'M0 0 L0 27 L6.4 21 L10.6 30.6 L15.2 28.6 L11 19.2 L19.4 19.2 Z';
+const pointer = (x, y, a, press) => '<g opacity="' + a + '" transform="translate(' + x + ' ' + y + ') scale(' + (press ? 1.7 : 1.9) + ')"><path d="' + ARROW + '" fill="#111" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></g>';
+const ring = (x, y, p) => p > 0 && p < 1 ? '<circle cx="' + x + '" cy="' + y + '" r="' + (14 + 46 * p) + '" fill="none" stroke="#FF4D00" stroke-width="' + (9 * (1 - p) + 1) + '"/>' : '';
+let shown = {};
+const put = (id, key, fn) => { if (shown[id] !== key) { shown[id] = key; fn($(id)); } };
+const R = v => Math.round(v * 100) / 100;
+function seek(t) {
+  const li = Math.max(0, idx(lines, t)), L = lines.find(l => l.chap != null && t >= l.chap && t < l.t) || lines[li], inChap = L.chap != null && t < L.t, key = [];
+  /* 큰 카드 */
+  const isTitle = L.card === 'title', isEnd = L.card === 'end', isFile = L.card === 'file' && !inChap;
+  put('title', isTitle, e => { e.hidden = !isTitle; }); put('end', isEnd, e => { e.hidden = !isEnd; });
+  let ch = inChap ? Math.min(lin((t - L.chap) / .25), lin((L.t - t) / .25 + .0001)) : 0; ch = inChap && L.no === 1 ? lin((t - L.chap) / .25) : ch;
+  put('chap', inChap ? L.no : 0, e => { e.hidden = !inChap; if (!inChap) return; e.querySelector('.n').textContent = L.no; e.querySelector('h2').textContent = names[L.no - 1]; e.querySelector('ol').innerHTML = names.map((n, i) => '<li class="' + (i + 1 === L.no ? 'on' : i + 1 < L.no ? 'past' : '') + '"><b>' + (i + 1) + '</b>' + n + '</li>').join(''); }); $('chap').style.opacity = R(ch); key.push('h' + (inChap ? L.no : 0) + R(ch));
+  if (isEnd) { const first = lines.findIndex(l => l.card === 'end'), E = lines[first], show = ['쓰면', '들어오면', '갈면'].map(w => R(ease((t - E.at(w)) / .4))); document.querySelectorAll('#end div').forEach((d, i) => { d.style.opacity = show[i]; d.style.transform = 'translateX(' + R((1 - show[i]) * 60) + 'px)'; }); key.push('e' + show); }
+  /* 위 띠 */
+  put('top', L.no, e => { e.querySelector('i').textContent = L.no || ''; e.querySelector('b').textContent = L.no ? names[L.no - 1] : ''; $('dots').innerHTML = names.map((n, i) => '<span class="' + (i + 1 === L.no ? 'on' : i + 1 < L.no ? 'past' : '') + '"></span>').join(''); });
+  /* 자막 */
+  const cp = inChap ? '' : L.cap; put('cap', cp, e => { e.innerHTML = '<span>' + cp.replace(/\[([^\]]+)\]/g, '<b class="k">$1</b>') + '</span>'; }); key.push('c' + li);
+  if (isTitle || isEnd || inChap && ch === 1) { $('area').style.visibility = 'hidden'; put('file', false, e => { e.hidden = true; }); return key.join('|'); }
+  $('area').style.visibility = '';
+  /* 프로그램 화면 */
+  const k = idx(imgs, t), a = k < 0 ? 1 : imgs[k].cut ? 1 : R(lin((t - imgs[k].t) / .16)), now = k < 0 ? D.first : imgs[k].src, prev = k < 1 ? D.first : imgs[k - 1].src, v = cam(t);
+  put('im1', now, e => { e.src = SRC[now]; }); $('im1').style.opacity = a; if (a < 1) put('im0', prev, e => { e.src = SRC[prev]; }); key.push('i' + now + a);
+  let zoom = 1; if (isFile) zoom = ease((t - L.open) / .6);
+  put('file', isFile && zoom < 1, e => { e.hidden = !(isFile && zoom < 1); }); if (isFile && zoom < 1) { $('file').style.opacity = R(1 - lin((t - L.open - .25) / .3)); const u = ease((t - L.dbl + 1.1) / 1), cx = 1300 + (975 - 1300) * u, cy = 760 + (400 - 760) * u, pr = [L.dbl, L.dbl + .22].some(x => t >= x && t < x + .1); $('fcur').innerHTML = [0, .22].map(d => ring(cx, cy, (t - L.dbl - d) / .5)).join('') + pointer(R(cx), R(cy), 1, pr); document.querySelector('#file .ic').style.background = t > L.dbl ? 'rgba(255,255,255,.35)' : ''; key.push('f' + R(u) + R(t - L.dbl < 1.2 && t > L.dbl ? t : 0)); }
+  const win = $('win'); win.style.width = D.vw + 'px'; win.style.height = D.vh + 'px'; win.style.transform = 'translate(' + R(v.x) + 'px,' + R(v.y) + 'px) scale(' + Math.round(v.s * 1e4) / 1e4 + ')'; key.push('v' + [R(v.x), R(v.y), Math.round(v.s * 1e4)]);
+  /* 강조 테두리: 나머지를 살짝 어둡게 */
+  const m = idx(marks, t), M = m < 0 ? null : marks[m], old = m > 0 ? marks[m - 1] : null, fresh = M && !(old && old.rects.length && M.rects.length), f = M && M.rects.length ? R(lin((t - M.t) / .25)) : 0; let fx = '';
+  if (M && M.rects.length) { const dim = fresh ? f : 1, bx = M.rects.map(r => { const g = 7 + (1 - f) * 16; let x = v.x + r[0] * v.s - g, y = v.y + r[1] * v.s - g, x2 = x + r[2] * v.s + 2 * g, y2 = y + r[3] * v.s + 2 * g; x = Math.max(5, x); y = Math.max(5, y); x2 = Math.min(W - 5, x2); y2 = Math.min(H - 5, y2); return [x, y, x2 - x, y2 - y].map(R); });
+    fx = '<path fill-rule="evenodd" fill="#0B1C2C" fill-opacity="' + R(.3 * dim) + '" d="M0 0H1920V828H0Z' + bx.map(b => 'M' + b[0] + ' ' + b[1] + 'h' + b[2] + 'v' + b[3] + 'h-' + b[2] + 'Z').join('') + '"/>' + bx.map(b => '<rect x="' + b[0] + '" y="' + b[1] + '" width="' + b[2] + '" height="' + b[3] + '" rx="6" fill="none" stroke="#FF4D00" stroke-width="7" opacity="' + f + '"/>').join(''); }
+  put('fx', fx, e => { e.innerHTML = fx; }); key.push('m' + m + f);
+  /* 마우스 */
+  const c = idx(curs, t), nx = curs[c + 1]; let cur = '';
+  { const P = c < 0 ? { x: 900, y: 560, t: -99 } : curs[c]; let x = P.x, y = P.y, o = 1 - lin((t - P.t - 1.5) / .3); if (nx) { const st = Math.max(nx.t - .85, P.t + .1), u = ease((t - st) / Math.max(.2, nx.t - st)); x += (nx.x - x) * u; y += (nx.y - y) * u; o = Math.max(o, lin((t - nx.t + 1.1) / .25)); }
+    const sx = R(v.x + x * v.s), sy = R(v.y + y * v.s); if (o > 0 && !isFile) cur = ring(R(v.x + P.x * v.s), R(v.y + P.y * v.s), R((t - P.t) / .5)) + pointer(sx, sy, R(o), t >= P.t && t < P.t + .12); }
+  put('cur', cur, e => { e.innerHTML = cur; }); key.push('p' + cur.length + cur);
+  return key.join('|');
+}
+const SRC = {};
+async function init(d, base) { const names_ = new Set([d.first]); d.scenes.forEach(s => s.lines.forEach(l => l.ev.forEach(e => { if (e.src) names_.add(e.src); }))); await Promise.all([...names_].map(async n => { const i = new Image(); i.src = SRC[n] = base + n; await i.decode(); (window.keep = window.keep || []).push(i); })); document.querySelector('#title img').src = SRC[d.first]; await document.fonts.load("600 40px 'Plex KR'"); await document.fonts.load("400 40px 'Plex KR'"); await document.fonts.ready; return plan(d); }
+async function ready() { await Promise.all([...document.images].filter(i => i.getAttribute('src')).map(i => i.decode().catch(() => 0))); }
+</script></html>
