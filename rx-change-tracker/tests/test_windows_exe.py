@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -40,6 +41,11 @@ def wait_for(what: str, ready: Callable[[], object], seconds: float = 40) -> Non
     while not ready():
         assert time.monotonic() < end, f"{what}: 보이는 창 {sorted(set(windows().values()))}"
         time.sleep(0.2)
+
+
+def unpacked() -> list[Path]:
+    """임시 폴더에 풀려 있는 이 프로그램."""
+    return [f for f in Path(tempfile.gettempdir()).glob("*_MEI*") if (f / "rx_tracker").is_dir()]
 
 
 def titled(title: str) -> list[int]:
@@ -104,10 +110,35 @@ def test_exe_on_a_real_screen(pc: Pc) -> None:
     wait_for("두 번째는 안내만", lambda: len(titled("처방변경 추적")) == 2)
     pc.pull_the_plug()
 
+    assert unpacked()  # 강제로 꺼지면 풀어 놓은 것이 남는다
     pc.turn_on()  # 전원이 나간 뒤 다시 켜기
     wait_for("다시 켜기", lambda: titled("처방변경 추적"))
+    wait_for("남은 것 치우기", lambda: len(unpacked()) == 1, 10)
     log = (pc.data / "logs" / "trouble.log").read_text(encoding="utf-8")
     assert log.count("켜짐:") >= 2 and "CRITICAL" not in log
+
+
+def test_reception_does_not_block_windows_shutdown(tmp_path: Path) -> None:
+    """접수대 창은 닫을 때 한 번 묻지만, 윈도우를 끌 때까지 막으면 안 된다."""
+    settings = {"station_id": "pc", "role": "RECEPTION", "user": "연습"}
+    (tmp_path / "this-pc.json").write_text(json.dumps(settings), encoding="utf-8")
+    pc = Pc(tmp_path)
+    pc.turn_on()
+    title = "처방변경 추적 - 검사실 접수대"
+    try:
+        wait_for("접수대 창", lambda: titled(title))
+        time.sleep(1)
+        (board,) = titled(title)
+        answer = ctypes.c_size_t()
+        asked = user32.SendMessageTimeoutW(
+            ctypes.c_void_p(board), 0x11, None, None, 2, 5000, ctypes.byref(answer)
+        )
+        assert asked and answer.value, "윈도우 종료를 막았습니다"
+        user32.SendMessageTimeoutW(ctypes.c_void_p(board), 0x16, ctypes.c_void_p(1), None, 2, 5000, None)
+        time.sleep(3)
+        print("종료 신호 뒤 남은 창:", titled(title), "풀린 폴더:", len(unpacked()))
+    finally:
+        pc.pull_the_plug()
 
 
 def test_checkup_report(tmp_path: Path) -> None:

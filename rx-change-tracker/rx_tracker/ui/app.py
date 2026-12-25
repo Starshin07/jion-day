@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import shutil
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -523,6 +524,21 @@ def default_data_dir() -> Path:
     return (Path(base) if base else Path.home() / ".local" / "share") / "RxChangeTracker"
 
 
+def clear_leftovers(unpacked: str | None) -> None:
+    """exe 는 켤 때마다 임시 폴더에 풀리고, 강제로 꺼지면 그대로 남는다. 쌓여서 디스크가 차지 않게 치운다."""
+    if unpacked is None:  # exe 가 아니라 파이썬으로 켰다
+        return
+    mine = Path(unpacked)
+    for folder in mine.parent.glob("_MEI*"):
+        if folder != mine and (folder / "rx_tracker" / "ui" / "fonts").is_dir():
+            try:
+                folder.rename(folder.with_name(f"rx-old{folder.name}"))  # 쓰는 중이면 윈도우가 막는다
+            except OSError:
+                continue
+    for old in mine.parent.glob("rx-old_MEI*"):
+        shutil.rmtree(old, ignore_errors=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=default_data_dir(), help="자료를 둘 폴더")
@@ -549,6 +565,7 @@ def main() -> int:
         QMessageBox.critical(None, NAME, f"프로그램을 켤 수 없습니다.\n\n{error}")
         return 1
 
+    clear_leftovers(getattr(sys, "_MEIPASS", None))
     if options.check is not None:
         engine.tickets.tick()
         options.check.write_text(report(examine(data_dir), data_dir / LOGS), encoding="utf-8")

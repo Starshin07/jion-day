@@ -24,7 +24,7 @@ from rx_tracker.core.model import CatalogKind, ChangeKind, Eye, RxChange, Ticket
 from rx_tracker.core.ports import AdapterHealth, AmisSignal, PatientHint, SignalHandler
 from rx_tracker.core.roles import Role
 from rx_tracker.core.settings import SharedSettings
-from rx_tracker.ui.app import App, Desk
+from rx_tracker.ui.app import App, Desk, clear_leftovers
 from rx_tracker.ui.catalog_dialog import CatalogDialog
 from rx_tracker.ui.checkup import CheckupDialog, examine
 from rx_tracker.ui.dialogs import HandOverDialog, ReasonDialog
@@ -1161,3 +1161,13 @@ def test_unexpected_error_in_a_button_is_told(room: Room, monkeypatch: pytest.Mo
     monkeypatch.undo()
     press(desk.board, "간호사 전달함")  # 프로그램은 계속 쓸 수 있다
     assert only_ticket(room).status == Status.NURSE_NOTIFIED
+
+
+def test_unpacked_leftovers_are_cleared_but_nothing_else(tmp_path: Path) -> None:
+    for name in ("_MEI1", "_MEI2", "rx-old_MEI3"):
+        (tmp_path / name / "rx_tracker" / "ui" / "fonts").mkdir(parents=True)
+    (tmp_path / "_MEI9").mkdir()  # 다른 프로그램의 것
+    clear_leftovers(None)
+    assert len(list(tmp_path.iterdir())) == 4
+    clear_leftovers(str(tmp_path / "_MEI1"))
+    assert sorted(f.name for f in tmp_path.iterdir()) == ["_MEI1", "_MEI9"]
