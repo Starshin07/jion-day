@@ -12,7 +12,7 @@
     app: APP, version: VERSION, sample: false, savedAt: null, backupAt: null,
     settings: Object.assign({}, SETTINGS),
     items: [],          // 재고 품목 {id, kind, category, name, unit, manage, lots:[{qty, expiry}], used, cssd, sterileDays, safety, receivedAt, periodDays, perCase, location, note}
-    logs: [],           // 입출고 이력 {id, at, type, itemId, itemName, unit, qty, after, by, memo}
+    logs: [],           // 입출고 이력 {id, at, type, itemId, itemName, unit, qty, after, cases, by, memo}
     parts: [],          // 장비 소모품 {id, equipment, name, location, defaultCycle, note}
     replacements: []    // 교체 이력 {id, partId, date, by, memo}
   });
@@ -45,7 +45,7 @@
     });
     list(raw.logs).forEach(l => {
       if (!HM.LOG[l.type] || !HM.isDate(str(l.at).slice(0, 10))) return;
-      s.logs.push({ id: id(l.id, 'l'), at: str(l.at, 16), type: l.type, itemId: str(l.itemId, 60), itemName: str(l.itemName), unit: str(l.unit, 20), qty: num(l.qty, -1e12) || 0, after: num(l.after), by: str(l.by, 40), memo: str(l.memo, 300) });
+      s.logs.push({ id: id(l.id, 'l'), at: str(l.at, 16), type: l.type, itemId: str(l.itemId, 60), itemName: str(l.itemName), unit: str(l.unit, 20), qty: num(l.qty, -1e12) || 0, after: num(l.after), cases: num(l.cases), by: str(l.by, 40), memo: str(l.memo, 300) });
     });
     list(raw.parts).forEach(p => {
       if (!str(p.name) || !str(p.equipment)) return;
@@ -106,7 +106,7 @@
   };
 
   HM.log = function (s, item, l, by) {
-    s.logs.push({ id: HM.uid('l'), at: l.at || HM.nowStamp(), type: l.type, itemId: item.id, itemName: item.name, unit: item.unit, qty: l.qty, after: l.after == null ? null : l.after, by: by || '', memo: l.memo || '' });
+    s.logs.push({ id: HM.uid('l'), at: l.at || HM.nowStamp(), type: l.type, itemId: item.id, itemName: item.name, unit: item.unit, qty: l.qty, after: l.after == null ? null : l.after, cases: l.cases || null, by: by || '', memo: l.memo || '' });
   };
 
   /* ---------- JSON 백업 ---------- */
@@ -124,7 +124,7 @@
       id: 'i' + (s.items.length + 1), kind: kind, category: category, name: name, unit: unit, manage: 'consume', lots: lots.map(l => ({ qty: l[0], expiry: l[1] == null ? null : d(l[1]) })),
       used: 0, cssd: 0, sterileDays: null, safety: safety, receivedAt: null, periodDays: null, perCase: null, location: '', note: ''
     }, more));
-    add('medical', '주사와 처치', '일회용 주사기 5cc', '개', [[1240, 520]], 500, { receivedAt: d(-20), periodDays: 120, location: '중앙 창고' });
+    add('medical', '주사와 처치', '일회용 주사기 5cc', '개', [[1240, 520]], 500, { receivedAt: d(-20), periodDays: 120, perCase: 1, location: '중앙 창고' });
     add('medical', '보호구', '니트릴 장갑 M', '박스', [[8, 700]], 10, { receivedAt: d(-30), location: '중앙 창고' });
     add('medical', '검사 소모품', '심전도 전극', '개', [[600, 240]], 300, { receivedAt: d(-12), perCase: 10, location: '검사실' });
     add('medical', '응급물품', '기관내관 7.0mm', '개', [[2, 18], [4, 390]], 4, { receivedAt: d(-60), location: '응급카트' });
@@ -134,10 +134,13 @@
     add('supply', '위생용품', '손소독제 리필 500ml', '개', [[14, 300]], 10, { receivedAt: d(-10), periodDays: 60, location: '중앙 창고' });
     const by = n => s.items.find(i => i.name === n);
     HM.log(s, by('니트릴 장갑 M'), { at: d(-30) + ' 10:20', type: 'in', qty: 20, after: 24 });
+    [28, 24, 20, 16, 12, 8, 4, 1].forEach((n, i) => HM.log(s, by('니트릴 장갑 M'), { at: d(-n) + ' 17:30', type: 'use', qty: -2, after: 22 - i * 2 }));
+    HM.log(s, by('심전도 전극'), { at: d(-12) + ' 11:00', type: 'in', qty: 700, after: 960 });
+    [4, 5, 3, 5, 4, 6, 4, 5].reduce((left, n, i) => { HM.log(s, by('심전도 전극'), { at: d(i - 8) + ' 17:40', type: 'case', cases: n, qty: -n * 10, after: left - n * 10, memo: n + '건, 1건에 10개' }); return left - n * 10; }, 960);
     HM.log(s, by('A4 복사용지'), { at: d(-25) + ' 14:05', type: 'in', qty: 10, after: 16 });
     HM.log(s, by('드레싱 세트'), { type: 'use', qty: -3, after: 5 });
     HM.log(s, by('드레싱 세트'), { type: 'send', qty: 3, after: 5 });
-    s.parts.push({ id: 'p1', equipment: '세극등 현미경', name: '할로겐 램프', location: '1진료실', defaultCycle: 180, note: '' });
+    s.parts.push({ id: 'p1', equipment: '세극등 현미경', name: '할로겐 램프', location: '1진료실', defaultCycle: 200, note: '' });
     s.parts.push({ id: 'p2', equipment: '산소포화도 측정기', name: '산소포화도 센서', location: '처치실', defaultCycle: 365, note: '' });
     s.replacements.push({ id: 'r1', partId: 'p1', date: d(-355), by: '담당자 1', memo: '' });
     s.replacements.push({ id: 'r2', partId: 'p1', date: d(-175), by: '담당자 2', memo: '' });

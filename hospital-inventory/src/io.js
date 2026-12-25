@@ -239,13 +239,13 @@
 
   HM.tables = {
     stock: function (s, today) {
-      const rows = [];
+      const rows = [], used = HM.consumption(s.logs, today);
       s.items.forEach(i => {
-        const v = HM.itemView(i, today, s.settings), lots = i.lots.length ? i.lots : [{ qty: 0, expiry: null }], st = i.manage === 'sterile';
+        const v = HM.itemView(i, today, s.settings, used), lots = i.lots.length ? i.lots : [{ qty: 0, expiry: null }], st = i.manage === 'sterile';
         lots.forEach((l, k) => rows.push([HM.KIND[i.kind], i.category, i.name, i.unit, l.qty, i.safety, l.expiry, i.receivedAt, i.periodDays, i.perCase, HM.MANAGE[i.manage], i.sterileDays,
-          st && !k ? i.used : null, st && !k ? i.cssd : null, i.location, i.note, v.flags.map(f => f.label).join(', ') || '정상', v.due || null]));
+          st && !k ? i.used : null, st && !k ? i.cssd : null, i.location, i.note, v.flags.map(f => f.label).join(', ') || '정상', v.due || null, v.casesLeft, v.perDay == null ? null : HM.round(v.perDay), v.daysLeft]));
       });
-      return { name: '재고 품목', columns: cols(ITEM).concat([col('상태', 18), col('청구 예정일', 13, 'date')]), rows: rows, lists: LISTS };
+      return { name: '재고 품목', columns: cols(ITEM).concat([col('상태', 18), col('청구 예정일', 13, 'date'), col('남은 건수', 11), col('하루 평균 사용량', 16), col('예상 사용 가능 일수', 18)]), rows: rows, lists: LISTS };
     },
     claim: function (s, today) {
       const rows = HM.claims(s, today).map(v => {
@@ -254,15 +254,16 @@
       });
       return { name: '청구 목록', columns: [col('구분', 11), col('분류', 13), col('품목명', 28), col('단위', 8), col('쓸 수 있는 재고', 15), col('전체 수량(소독물품)', 18), col('안전재고', 11), col('부족 수량', 11), col('청구 이유', 20), col('청구 예정일', 13, 'date'), col('유효기간', 13, 'date'), col('보관 위치', 14), col('비고', 22)], rows: rows };
     },
-    part: function (s) {
+    part: function (s, today) {
+      const view = {}; s.parts.forEach(p => { view[p.id] = HM.partView(p, s.replacements, today, s.settings); });
       const rows = s.replacements.map(r => ({ r: r, p: s.parts.find(p => p.id === r.partId) })).filter(x => x.p)
         .sort((a, b) => a.p.equipment.localeCompare(b.p.equipment, 'ko') || a.p.name.localeCompare(b.p.name, 'ko') || (a.r.date < b.r.date ? -1 : 1))
-        .map(x => [x.p.equipment, x.p.name, x.r.date, x.p.defaultCycle, x.p.location, x.r.by, x.r.memo]);
-      return { name: '장비 소모품 교체 이력', columns: cols(PART), rows: rows };
+        .map(x => [x.p.equipment, x.p.name, x.r.date, x.p.defaultCycle, x.p.location, x.r.by, x.r.memo, view[x.p.id].byAvg ? view[x.p.id].cycle : null, view[x.p.id].next, view[x.p.id].hist.length]);
+      return { name: '장비 소모품 교체 이력', columns: cols(PART).concat([col('평균 교체 주기(일)', 18), col('다음 예상 교체일', 17, 'date'), col('교체 횟수', 11)]), rows: rows };
     },
     log: function (s) {
-      const rows = HM.sortedLogs(s).map(l => [l.at.slice(0, 10), l.at.slice(11), HM.LOG[l.type], l.itemName, l.qty, l.unit, l.after, l.by, l.memo]);
-      return { name: '입고와 소모 기록', columns: [col('날짜', 13, 'date'), col('시각', 9), col('내용', 14), col('품목명', 28), col('수량', 10), col('단위', 8), col('남은 재고', 11), col('담당자', 12), col('비고', 30)], rows: rows };
+      const rows = HM.sortedLogs(s).map(l => [l.at.slice(0, 10), l.at.slice(11), HM.LOG[l.type], l.itemName, l.cases, l.qty, l.unit, l.after, l.by, l.memo]);
+      return { name: '입고와 소모 기록', columns: [col('날짜', 13, 'date'), col('시각', 9), col('내용', 14), col('품목명', 28), col('건수', 9), col('수량', 10), col('단위', 8), col('남은 재고', 11), col('담당자', 12), col('비고', 30)], rows: rows };
     }
   };
   HM.claims = (s, today) => s.items.map(i => HM.itemView(i, today, s.settings)).filter(v => v.flags.some(f => f.key === 'claim')).sort(HM.urgency);

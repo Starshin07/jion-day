@@ -116,7 +116,20 @@
     return v;
   }
 
-  HM.itemView = function (it, today, set) {
+  /* 최근 30일 동안 품목마다 얼마나 썼는지: {품목 id: {sum, first}} */
+  const WINDOW = 30;
+  HM.consumption = function (logs, today) {
+    const from = HM.addDays(today, 1 - WINDOW), out = {};
+    logs.forEach(l => {
+      if (l.type !== 'use' && l.type !== 'case') return;
+      const d = l.at.slice(0, 10); if (d < from || d > today) return;
+      const o = out[l.itemId] || (out[l.itemId] = { sum: 0, first: d });
+      o.sum = HM.round(o.sum + Math.abs(l.qty)); if (d < o.first) o.first = d;
+    });
+    return out;
+  };
+
+  HM.itemView = function (it, today, set, used) {
     const sterile = it.manage === 'sterile';
     const shelf = HM.sumLots(it.lots);
     const expired = HM.sumLots(it.lots.filter(l => HM.isExpired(l, today)));
@@ -151,6 +164,12 @@
     if (sterile && have > (it.safety || 0) && usable <= (it.safety || 0)) {
       v.flags.push({ key: 'short', level: 'warn', label: '소독품 부족', days: null, text: '지금 쓸 수 있는 것 ' + HM.fmt(usable) + u });
     }
+    if (it.perCase) v.casesLeft = HM.maxCases(it, usable);
+    const c = !sterile && used && used[it.id];
+    if (c && c.sum > 0) {                                                 // 하루 평균 사용량으로 며칠 더 쓸 수 있는지 어림한다
+      v.basis = HM.diffDays(c.first, today) + 1;
+      v.perDay = c.sum / v.basis; v.daysLeft = Math.floor(usable / v.perDay + 1e-9);
+    }
     v.lack = Math.max(0, HM.round((it.safety || 0) - have));
     v.now = v.flags.some(f => f.key === 'claim' && f.days == null);     // 날짜와 상관없이 지금 청구할 것
     v.next = v.due || null;
@@ -159,10 +178,17 @@
     return finish(v);
   };
 
+  /* 교체 주기: 2회 이상이면 실제 간격의 평균, 1회 이하면 기본 권장 주기 */
+  HM.cycleOf = function (dates, defaultCycle) {
+    const d = dates.slice().sort(), n = d.length;
+    const avg = n >= 2 ? Math.round(HM.diffDays(d[0], d[n - 1]) / (n - 1)) : 0;
+    return avg >= 1 ? { days: avg, avg: true, count: n } : { days: defaultCycle, avg: false, count: n };
+  };
+
   HM.partView = function (p, reps, today, set) {
     const hist = reps.filter(r => r.partId === p.id).sort((a, b) => a.date < b.date ? 1 : -1);
-    const cycle = p.defaultCycle || set.defaultCycleDays;
-    const v = { type: 'part', id: p.id, src: p, name: p.name, group: p.equipment, hist: hist, cycle: cycle, flags: [], expiry: null, next: null, days: null };
+    const cy = HM.cycleOf(hist.map(r => r.date), p.defaultCycle || set.defaultCycleDays), cycle = cy.days;
+    const v = { byAvg: cy.avg, count: cy.count, type: 'part', id: p.id, src: p, name: p.name, group: p.equipment, hist: hist, cycle: cycle, flags: [], expiry: null, next: null, days: null };
     if (!hist.length) {
       v.flags.push({ key: 'nohist', level: 'none', label: '기록 없음', days: null, text: '교체 기록 없음' });
       return finish(v);
@@ -179,10 +205,73 @@
   /* ---------- 소독물품: 사용 -> 소독으로 내림 -> 소독 완료 ---------- */
   function count(n, label) {
     n = n === '' || n == null ? 0 : Number(n);
-    if (!Number.isInteger(n) || n < 0) throw new Error(label + '은 0 이상의 숫자로 적어 주세요');
+    if (!Number.isInteger(n) || n < 0) throw new Error(label + ' 칸에 0 이상의 숫자를 적어 주세요');
     return n;
   }
   const clone = o => JSON.parse(JSON.stringify(o));
+  function amount(n, label, whole) {
+    n = n === '' || n == null ? 0 : Number(n);
+    if (!isFinite(n) || n < 0) throw new Error(label + ' 칸에 0 이상의 숫자를 적어 주세요');
+    if (whole && !Number.isInteger(n)) throw new Error(label + ' 칸에는 소수를 적을 수 없습니다');
+    return HM.round(n);
+  }
+  function pastDay(d, label, today) {
+    if (!HM.isDate(d)) throw new Error(label + ' 칸을 채워 주세요');
+    if (d > today) throw new Error(label + ' 칸에 오늘보다 뒤 날짜가 있습니다');
+    return d === today ? undefined : d;                                   // 지난 날짜의 기록은 시각 없이 날짜만 남긴다
+  }
+  const usableOf = (it, today) => HM.sumLots(it.lots.filter(l => !HM.isExpired(l, today)));
+
+  /* ---------- 입고 ---------- */
+  HM.receive = function (item, p, today) {
+    const it = clone(item), n = amount(p.qty, '입고 수량', it.manage === 'sterile');
+    if (!n) throw new Error('입고 수량을 적어 주세요');
+    const at = pastDay(p.date, '입고일', today);
+    if (p.expiry && !HM.isDate(p.expiry)) throw new Error('유효기간을 다시 골라 주세요');
+    if (p.expiry && p.expiry < today) throw new Error('유효기간이 이미 지난 날짜입니다. 다시 확인해 주세요');
+    const days = amount(p.periodDays, '사용기간', true);
+    if (days > 36500) throw new Error('사용기간이 너무 깁니다');
+    it.lots = HM.addLot(it.lots, n, p.expiry || null);
+    if (!it.receivedAt || p.date > it.receivedAt) it.receivedAt = p.date;
+    it.periodDays = days || null;
+    return { item: it, logs: [{ at: at, type: 'in', qty: n, after: HM.sumLots(it.lots), memo: p.expiry ? '유효기간 ' + p.expiry : '' }] };
+  };
+
+  /* ---------- 처방·검사 건수: 재고 - 건수 x 1건당 소모량. 재고보다 많으면 막는다 ---------- */
+  HM.maxCases = (it, usable) => Math.floor(usable / it.perCase + 1e-9);
+  HM.useCases = function (item, p, today) {
+    const it = clone(item), n = count(p.cases, '건수');
+    if (!n) throw new Error('건수를 적어 주세요');
+    if (!it.perCase) throw new Error('1건당 소모량이 없는 품목입니다');
+    const at = pastDay(p.date, '날짜', today), max = HM.maxCases(it, usableOf(it, today));
+    if (n > max) throw new Error('재고가 모자랍니다. ' + HM.fmt(max) + '건까지 적을 수 있습니다');
+    const qty = HM.round(n * it.perCase);
+    it.lots = HM.takeLots(it.lots, qty, today);
+    if (it.manage === 'sterile') {                                        // 소독물품은 없어지지 않고 '사용 후 대기'로 간다
+      if (!Number.isInteger(qty)) throw new Error('소독물품은 소수로 줄일 수 없습니다');
+      it.used += qty;
+    }
+    return { item: it, logs: [{ at: at, type: 'case', qty: -qty, cases: n, after: HM.sumLots(it.lots), memo: HM.fmt(n) + '건, 1건에 ' + HM.fmt(it.perCase) + it.unit }] };
+  };
+
+  /* ---------- 사용과 폐기. 폐기는 유효기간이 지난 것부터 뺀다 ---------- */
+  HM.consume = function (item, p, today) {
+    const it = clone(item), u = it.unit, n = amount(p.used, '사용한 수량'), m = amount(p.discard, '폐기한 수량');
+    if (n + m === 0) throw new Error('사용한 수량이나 폐기한 수량을 적어 주세요');
+    const at = pastDay(p.date, '날짜', today), logs = [], usable = usableOf(it, today), shelf = HM.sumLots(it.lots);
+    if (n > usable) throw new Error('지금 쓸 수 있는 것은 ' + HM.fmt(usable) + u + '입니다');
+    if (HM.round(n + m) > shelf) throw new Error('폐기할 수 있는 것은 ' + HM.fmt(shelf - n) + u + '입니다');
+    if (n) { it.lots = HM.takeLots(it.lots, n, today); logs.push({ at: at, type: 'use', qty: -n, after: HM.sumLots(it.lots) }); }
+    if (m) { it.lots = HM.takeLots(it.lots, m); logs.push({ at: at, type: 'discard', qty: -m, after: HM.sumLots(it.lots), memo: p.reason || '' }); }
+    return { item: it, logs: logs };
+  };
+
+  /* ---------- 장비 소모품 교체 ---------- */
+  HM.checkReplace = function (hist, date, today) {
+    pastDay(date, '교체일', today);
+    if (hist.some(r => r.date === date)) throw new Error(date + '에 교체한 기록이 이미 있습니다');
+  };
+
   HM.sterileUse = function (item, p, today) {
     const it = clone(item), u = it.unit;
     const n = count(p.used, '사용한 개수'), m = count(p.sent, '내린 개수');

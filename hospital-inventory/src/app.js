@@ -14,29 +14,28 @@
   const icon = n => html`<svg aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const tag = (level, label) => html`<span class="tag ${level}">${icon(level)}${label}</span>`;
   const q = (n, u) => n == null ? '' : HM.fmt(n) + (u ? ' ' + u : '');
-  const later = (name, step, cls) => html`<button class="btn later ${cls || ''}" aria-disabled="true" data-act="later" data-name="${name}" data-step="${step}">${name}<span>준비 중</span></button>`;
 
   const VIEWS = [['dash', '현황판'], ['stock', '재고'], ['sterile', '소독물품'], ['part', '장비 소모품'], ['log', '입고와 소모 기록'], ['claim', '청구 목록'], ['file', '엑셀과 백업']];
   const PAGE = 200;
   const fresh = () => ({ tab: 'all', cat: 'all', q: '', sort: null, limit: PAGE });
   const ui = { view: 'dash', dash: fresh(), stock: fresh(), sel: null, log: { type: 'all', limit: PAGE }, by: '', fileErr: '' };
-  let day = HM.today(), all = [], imp = null, undoToast = null;
+  let day = HM.today(), all = [], used = {}, imp = null, undoToast = null;
 
   /* ---------- 알림(Toast)과 확인 창(Confirm) ---------- */
   function toast(msg, opt) {
     opt = opt || {};
     const box = $('toasts'), t = document.createElement('div');
     t.className = 'toast' + (opt.bad ? ' bad' : '');
-    show(t, html`${icon(opt.bad ? 'danger' : 'ok')}<span>${msg}</span>${opt.undo ? html`<button type="button">되돌리기</button>` : ''}`);
+    show(t, html`${icon(opt.bad ? 'danger' : opt.warn ? 'warn' : 'ok')}<span>${msg}</span>${opt.undo ? html`<button type="button">되돌리기</button>` : ''}`);
     const close = () => { t.remove(); if (undoToast === t) undoToast = null; };
     if (opt.undo) {
       if (undoToast) undoToast.remove();                 // 되돌리기는 가장 최근 일만 할 수 있다
       undoToast = t;
-      t.querySelector('button').onclick = () => { opt.undo(); close(); render(); toast('되돌렸습니다'); };
+      t.querySelector('button').onclick = () => { opt.undo(); box.textContent = ''; close(); render(); toast('되돌렸습니다'); };
     }
     box.appendChild(t);
     while (box.children.length > 3) box.firstChild.remove();
-    setTimeout(close, opt.undo ? 10000 : opt.bad ? 7000 : 4000);
+    setTimeout(close, opt.undo || opt.warn ? 10000 : opt.bad ? 7000 : 4000);
   }
   function confirmBox(o) {
     const d = $('ask');
@@ -59,7 +58,13 @@
   }
   const closeDlg = () => { if ($('dlg').open) $('dlg').close(); };
   function change(msg, fn, opt) {
-    try { const undo = HM.commit(fn, opt && opt.keep); render(); toast(msg, { undo: opt && opt.noUndo ? null : undo }); if (HM.saveError) toast(HM.saveError, { bad: true }); return true; }
+    const had = {}; all.forEach(v => { if (has(v, 'claim')) had[v.id] = true; });
+    try {
+      const undo = HM.commit(fn, opt && opt.keep); render();
+      const now = opt && opt.watch ? all.filter(v => has(v, 'claim') && !had[v.id]).map(v => v.name) : [];
+      if (now.length) toast('청구 필요로 바뀌었습니다: ' + now.slice(0, 3).join(', ') + (now.length > 3 ? ' 외 ' + (now.length - 3) + '건' : ''), { warn: true });
+      toast(msg, { undo: opt && opt.noUndo ? null : undo }); if (HM.saveError) toast(HM.saveError, { bad: true }); return true;
+    }
     catch (e) { toast(e.message, { bad: true }); render(); return false; }
   }
 
@@ -67,7 +72,8 @@
   function collect() {
     const s = HM.state;
     day = HM.today();
-    all = s.items.map(i => HM.itemView(i, day, s.settings)).concat(s.parts.map(p => HM.partView(p, s.replacements, day, s.settings))).sort(HM.urgency);
+    used = HM.consumption(s.logs, day);
+    all = s.items.map(i => HM.itemView(i, day, s.settings, used)).concat(s.parts.map(p => HM.partView(p, s.replacements, day, s.settings))).sort(HM.urgency);
   }
   const catOf = v => v.type === 'part' ? ['part', v.group] : [v.src.kind, v.group];
   const has = (v, k) => v.flags.some(f => f.key === k);
@@ -92,7 +98,7 @@
   }
   const SORT = {
     level: v => v.rank, name: v => v.name, group: v => v.group, qty: v => v.type === 'part' ? null : v.shelf, safety: v => v.type === 'part' ? null : v.src.safety,
-    expiry: v => v.expiry, next: v => v.next, days: v => v.days, received: v => v.src.receivedAt || null, period: v => v.src.periodDays, per: v => v.src.perCase, loc: v => v.src.location || null
+    expiry: v => v.expiry, next: v => v.next, days: v => v.days, received: v => v.src.receivedAt || null, period: v => v.src.periodDays, cases: v => v.casesLeft, left: v => v.daysLeft, loc: v => v.src.location || null
   };
 
   /* ---------- 공통 조각 ---------- */
@@ -129,8 +135,12 @@
     const list = all.filter(v => v.level === 'danger' || v.level === 'warn');
     if (!list.length) return html`<div class="alert calm"><strong>${icon('ok')}지금 챙길 것이 없습니다</strong></div>`;
     const bad = list.some(v => v.level === 'danger'), text = v => v.name + ' ' + v.flags.filter(f => f.level !== 'none').map(f => f.text).join(', ');
-    return html`<div class="alert ${bad ? '' : 'warn'}"><strong>${icon(bad ? 'danger' : 'warn')}확인할 항목 ${list.length}건</strong>
-      ${list.slice(0, 4).map(v => html`<button class="go n" data-act="pick" data-id="${v.id}">${text(v)}</button>`)}${list.length > 4 ? html`<span>외 ${list.length - 4}건</span>` : ''}<a class="link" href="#claim">청구 목록 열기</a></div>`;
+    const go = (v, t) => html`<button class="go n" data-act="pick" data-id="${v.id}">${t}</button>`;
+    /* 항목이 많으면 종류마다 한 줄씩 나눠, 새로 청구 필요가 된 품목이 다른 알림에 가려지지 않게 한다 */
+    const line = ([key, label]) => { const l = list.filter(v => has(v, key)), n = 4; return l.length ? html`<div class="al"><b>${label} ${l.length}건</b>${l.slice(0, n).map(v => go(v, v.name + ' ' + v.flags.find(x => x.key === key).text))}${l.length > n ? html`<button class="link" data-act="tab" data-tab="${key}">외 ${l.length - n}건</button>` : ''}</div>` : ''; };
+    const many = list.length > 4;
+    return html`<div class="alert ${bad ? '' : 'warn'} ${many ? 'many' : ''}"><strong>${icon(bad ? 'danger' : 'warn')}확인할 항목 ${list.length}건</strong>
+      ${many ? html`<div class="als">${[['claim', '청구 필요'], ['expiry', '유효기간'], ['replace', '교체'], ['short', '소독품 부족']].map(line)}</div>` : list.map(v => go(v, text(v)))}<a class="link" href="#claim">청구 목록 열기</a></div>`;
   }
   function dashTable() {
     const f = ui.dash, list = filtered(f, all);
@@ -142,7 +152,7 @@
   }
   const today = id => {
     const t = { use: 0, send: 0, done: 0 };
-    HM.state.logs.forEach(l => { if (l.itemId === id && l.at.slice(0, 10) === day && l.type in t) t[l.type] += Math.abs(l.qty); });
+    HM.state.logs.forEach(l => { if (l.itemId === id && l.at.slice(0, 10) === day) { const k = l.type === 'case' ? 'use' : l.type; if (k in t) t[k] += Math.abs(l.qty); } });
     return t;
   };
   const sterileBtns = v => html`<button class="btn p" data-act="sUse" data-id="${v.id}">사용·내림 기록</button><button class="btn" data-act="sDone" data-id="${v.id}" ${v.cssd ? '' : new Safe('disabled')}>소독 완료</button>`;
@@ -164,19 +174,19 @@
     const lvl = k => { const f = v.flags.find(x => x.key === k); return f ? f.level : ''; };
     const dl = rows => html`<dl>${rows.filter(r => r[1] != null && r[1] !== '').map(r => html`<dt>${r[0]}</dt><dd>${r[1]}</dd>`)}</dl>`;
     if (v.type === 'part') {
-      return html`<div class="card">${head}${due('다음 예상 교체일', v.next, lvl('replace'))}${dl([['기본 권장 주기', HM.fmt(v.cycle) + '일'], ['계산 기준', v.hist.length ? '최근 교체일 + 기본 권장 주기' : ''], ['비고', s.note]])}
-        <div><h4>교체 이력</h4>${v.hist.length ? html`<table><thead><tr><th>교체일</th><th>담당</th></tr></thead><tbody>${v.hist.slice(0, 8).map(r => html`<tr><td>${r.date}</td>${td(r.by)}</tr>`)}</tbody></table>` : html`<p>아직 교체 기록이 없습니다.</p>`}</div><div class="acts">${later('교체 기록', 2, 'wide')}</div></div>`;
+      return html`<div class="card">${head}${due('다음 예상 교체일', v.next, lvl('replace'))}<div class="acts"><button class="btn p wide" data-act="rep" data-id="${v.id}">교체 기록</button></div>${dl([[v.byAvg ? '평균 교체 주기' : '', v.byAvg ? HM.fmt(v.cycle) + '일' : ''], ['기본 권장 주기', HM.fmt(s.defaultCycle) + '일'], ['계산 기준', !v.hist.length ? '' : v.byAvg ? '교체 ' + v.count + '회의 평균' : '교체 1회라 기본 주기로 계산'], ['비고', s.note]])}
+        <div><h4>교체 이력</h4>${v.hist.length ? html`<table><thead><tr><th>교체일</th><th class="num">간격</th><th>담당</th></tr></thead><tbody>${v.hist.slice(0, 8).map((r, i) => html`<tr><td>${r.date}</td><td class="num">${v.hist[i + 1] ? HM.fmt(HM.diffDays(v.hist[i + 1].date, r.date)) + '일' : '첫 기록'}</td>${td(r.by)}</tr>`)}</tbody></table>` : html`<p>아직 교체 기록이 없습니다.</p>`}</div></div>`;
     }
     const logs = HM.sortedLogs(HM.state).filter(l => l.itemId === v.id).slice(0, 5);
     return html`<div class="card">${head}
       ${v.sterile ? html`<div><h4>지금 있는 곳 (전체 ${q(v.total, u)})</h4>${flow(v)}</div>` : ''}
       ${v.now ? html`<div class="due danger"><div><span>${v.lack ? '안전재고보다 ' + q(v.lack, u) + ' 적음' : '안전재고까지 내려옴'}</span><span>청구해 주세요</span></div><b>지금</b></div>` : ''}${v.sterile || lvl('expiry') ? due(v.sterile ? '가장 가까운 소독 유효기간' : '가장 가까운 유효기간', v.expiry, lvl('expiry')) : ''}${due('청구 예정일', v.due, v.now ? '' : lvl('claim'))}
-      ${dl([[v.sterile ? '보관 중' : '현재재고', q(v.shelf, u)], ['안전재고', q(s.safety, u)], ['입고일', s.receivedAt], ['사용기간', s.periodDays && HM.fmt(s.periodDays) + '일'], ['1건당 소모량', s.perCase && q(s.perCase, u)], ['소독 유효일수', s.sterileDays && HM.fmt(s.sterileDays) + '일'], ['비고', s.note]])}
+      <div class="acts">${v.sterile ? sterileBtns(v) : [s.perCase ? html`<button class="btn p wide" data-act="case" data-id="${v.id}">처방 건수 입력</button>` : '', html`<button class="btn wide" data-act="take" data-id="${v.id}">사용·폐기 기록</button>`, v.expired ? html`<button class="btn wide" data-act="takeOld" data-id="${v.id}">기간 지난 ${q(v.expired, u)} 폐기하기</button>` : '']}<button class="btn wide" data-act="in" data-id="${v.id}">입고 기록</button>${v.sterile && v.expired ? html`<button class="btn" data-act="sAgain" data-id="${v.id}">기간 지난 ${q(v.expired, u)} 다시 소독으로 내리기</button>` : ''}</div>
+      ${dl([[v.sterile ? '보관 중' : '현재재고', q(v.shelf, u)], ['안전재고', q(s.safety, u)], ['입고일', s.receivedAt], ['사용기간', s.periodDays && HM.fmt(s.periodDays) + '일'], ['1건당 소모량', s.perCase && q(s.perCase, u)], ['남은 처방·검사', v.casesLeft == null ? '' : HM.fmt(v.casesLeft) + '건분'], ['하루 평균 사용', v.perDay && HM.fmt(Math.round(v.perDay * 10) / 10) + ' ' + u], ['예상 사용 가능', v.daysLeft == null ? '' : '약 ' + HM.fmt(v.daysLeft) + '일'], ['소독 유효일수', s.sterileDays && HM.fmt(s.sterileDays) + '일'], ['비고', s.note]])}${v.daysLeft == null ? '' : html`<p class="foot">예상 사용 가능 일수는 ${v.basis === 1 ? '오늘 하루' : '최근 ' + v.basis + '일'} 기록으로 어림한 값입니다.${v.basis < 7 ? ' 기록이 일주일쯤 쌓이면 더 정확해집니다.' : ''}</p>`}
       ${s.lots.some(l => l.expiry) ? html`<div><h4>유효기간별 수량</h4><table><thead><tr><th>유효기간</th><th class="num">수량</th><th class="num">남은 기간</th></tr></thead><tbody>${s.lots.map(l => html`<tr>${td(l.expiry)}<td class="num">${q(l.qty, u)}</td>${l.expiry ? HM.isExpired(l, day) ? html`<td class="num"><span class="tag danger">${HM.leftText(HM.diffDays(day, l.expiry))}</span></td>` : td(HM.leftText(HM.diffDays(day, l.expiry)), 'num') : td(null, 'num')}</tr>`)}</tbody></table></div>` : ''}
-      ${logs.length ? html`<div><h4>최근 기록</h4><table><tbody>${logs.map(l => html`<tr><td>${l.at.slice(5, 10)}</td><td>${HM.LOG[l.type]}</td><td class="num">${HM.fmt(l.qty)}</td></tr>`)}</tbody></table></div>` : ''}
-      <div class="acts">${v.sterile ? sterileBtns(v) : [later('입고 기록', 2, 'wide'), s.perCase ? later('처방 건수 입력', 2, 'wide') : '']}${v.sterile && v.expired ? html`<button class="btn" data-act="sAgain" data-id="${v.id}">기간 지난 ${q(v.expired, u)} 다시 소독으로 내리기</button>` : ''}</div></div>`;
+      ${logs.length ? html`<div><h4>최근 기록</h4><table><tbody>${logs.map(l => html`<tr><td>${l.at.slice(5, 10)}</td><td>${HM.LOG[l.type]}</td><td class="num">${HM.fmt(l.qty)}</td></tr>`)}</tbody></table></div>` : ''}</div>`;
   }
-  const sampleNote = () => HM.state.sample ? html`<div class="memo"><span>지금은 연습용 예시 자료가 들어 있습니다. 눌러 보며 익힌 뒤 지우고 시작하세요.</span><button class="btn" data-act="sampleOff">예시 지우고 시작하기</button></div>` : '';
+  const sampleNote = () => HM.state.sample ? html`<div class="memo"><span>지금은 연습용 예시 자료가 들어 있습니다. 눌러 보며 익힌 뒤 지우고 시작하세요.</span><button class="btn" data-act="sampleNew">예시 처음으로 되돌리기</button><button class="btn" data-act="sampleOff">예시 지우고 시작하기</button></div>` : '';
 
   const V = {};
   V.dash = () => {
@@ -184,7 +194,7 @@
     const f = ui.dash;
     if (!all.some(v => v.id === ui.sel)) ui.sel = all[0].id;
     return html`${alertBar()}${sampleNote()}<div class="cols">${treeBox(f, all)}<div class="stack"><section class="box"><h2 class="sr">품목 현황</h2>${tabsBar(f, all)}
-      <div class="tool"><input type="search" data-in="q" value="${f.q}" placeholder="품목, 장비, 위치로 찾기" aria-label="품목 찾기"><span class="sp"></span><a class="btn" href="#file">엑셀 올리기</a>${later('입고 기록', 2)}${later('처방 건수 입력', 2)}</div><div id="grid">${dashTable()}</div></section>${sterileToday()}</div>
+      <div class="tool"><input type="search" data-in="q" value="${f.q}" placeholder="품목, 장비, 위치로 찾기" aria-label="품목 찾기"><span class="sp"></span><a class="btn" href="#file">엑셀 올리기</a><button class="btn" data-act="in">입고 기록</button><button class="btn p" data-act="case">처방 건수 입력</button></div><div id="grid">${dashTable()}</div></section>${sterileToday()}</div>
       <aside class="box detail"><h2>선택한 품목</h2>${detail(all.find(v => v.id === ui.sel))}</aside></div>`;
   };
 
@@ -192,13 +202,13 @@
   function stockTable() {
     const f = ui.stock, list = filtered(f, all.filter(v => v.type === 'item'));
     if (!list.length) return noHit();
-    return html`<div class="scroll"><table><thead><tr>${th(f, 'level', '상태')}${th(f, 'group', '분류')}${th(f, 'name', '품목명')}${th(f, 'qty', '현재재고', 1)}${th(f, 'safety', '안전재고', 1)}${th(f, 'expiry', '유효기간')}${th(f, 'received', '입고일')}${th(f, 'period', '사용기간', 1)}${th(f, 'next', '청구 예정일')}${th(f, 'per', '1건당 소모', 1)}${th(f, 'loc', '보관 위치')}</tr></thead><tbody>
-      ${list.slice(0, f.limit).map(v => { const s = v.src; return html`<tr data-act="open" data-id="${v.id}"><td>${tag(v.level, v.label)}</td><td>${v.group}</td><td><button class="nm">${v.name}</button></td>${td(stockText(v), 'num')}${td(q(s.safety, s.unit), 'num')}${td(expiryText(v))}${td(s.receivedAt)}${td(s.periodDays && HM.fmt(s.periodDays) + '일', 'num')}${td(v.due)}${td(s.perCase && q(s.perCase, s.unit), 'num')}${td(s.location)}</tr>`; })}</tbody></table></div>${more(list.length, f.limit)}`;
+    return html`<div class="scroll"><table><thead><tr>${th(f, 'level', '상태')}${th(f, 'group', '분류')}${th(f, 'name', '품목명')}${th(f, 'qty', '현재재고', 1)}${th(f, 'safety', '안전재고', 1)}${th(f, 'expiry', '유효기간')}${th(f, 'received', '입고일')}${th(f, 'period', '사용기간', 1)}${th(f, 'next', '청구 예정일')}${th(f, 'cases', '남은 건수', 1)}${th(f, 'left', '예상 일수', 1)}${th(f, 'loc', '보관 위치')}</tr></thead><tbody>
+      ${list.slice(0, f.limit).map(v => { const s = v.src; return html`<tr data-act="open" data-id="${v.id}"><td>${tag(v.level, v.label)}</td><td>${v.group}</td><td><button class="nm">${v.name}</button></td>${td(stockText(v), 'num')}${td(q(s.safety, s.unit), 'num')}${td(expiryText(v))}${td(s.receivedAt)}${td(s.periodDays && HM.fmt(s.periodDays) + '일', 'num')}${td(v.due)}${td(v.casesLeft == null ? null : HM.fmt(v.casesLeft) + '건', 'num')}${td(v.daysLeft == null ? null : '약 ' + HM.fmt(v.daysLeft) + '일', 'num')}${td(s.location)}</tr>`; })}</tbody></table></div>${more(list.length, f.limit)}`;
   }
   V.stock = () => {
     const items = all.filter(v => v.type === 'item'), f = ui.stock;
     if (!items.length) return html`<div class="box">${firstRun()}</div>`;
-    return html`<div class="cols two">${treeBox(f, items)}<section class="box"><div class="bar"><h2>재고 품목</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="stock" data-ext="xlsx">엑셀 내려받기</button>${later('입고 기록', 2)}</div>
+    return html`<div class="cols two">${treeBox(f, items)}<section class="box"><div class="bar"><h2>재고 품목</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="stock" data-ext="xlsx">엑셀 내려받기</button><button class="btn" data-act="in">입고 기록</button><button class="btn p" data-act="case">처방 건수 입력</button></div>
       <div class="tool"><input type="search" data-in="q" value="${f.q}" placeholder="품목, 분류, 위치로 찾기" aria-label="품목 찾기"></div><div id="grid">${stockTable()}</div><p class="hint">소독물품의 현재재고는 '지금 쓸 수 있는 수량 / 전체 수량'입니다. 줄을 누르면 유효기간별 수량이 나옵니다.</p></section></div>`;
   };
 
@@ -206,7 +216,7 @@
   V.sterile = () => {
     const list = all.filter(v => v.sterile).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
     if (!list.length) return html`<div class="box">${empty('소독물품이 없습니다', "엑셀 양식의 '관리방법' 칸에 '소독 후 재사용'이라고 적어 올리면 여기에서 사용, 소독으로 내림, 소독 완료를 기록할 수 있습니다.", html`<a class="btn p" href="#file">엑셀 올리기</a>`)}</div>`;
-    const logs = HM.sortedLogs(HM.state).filter(l => l.at.slice(0, 10) === day && ['use', 'send', 'done'].indexOf(l.type) >= 0 && list.some(v => v.id === l.itemId));
+    const logs = HM.sortedLogs(HM.state).filter(l => l.at.slice(0, 10) === day && ['use', 'case', 'send', 'done', 'in'].indexOf(l.type) >= 0 && list.some(v => v.id === l.itemId));
     return html`<section class="box"><div class="bar"><h2>소독물품이 지금 있는 곳</h2></div>${list.map(v => {
       const t = today(v.id), u = v.src.unit, f = v.flags.find(x => x.key === 'expiry');
       return html`<article class="set"><div><h3>${v.name}</h3><p>${v.src.location || v.group}</p><div class="tagline">${v.flags.map(x => tag(x.level, x.label))}</div></div>
@@ -222,8 +232,8 @@
     const parts = all.filter(v => v.type === 'part');
     if (!parts.length) return html`<div class="box">${empty('등록된 장비 소모품이 없습니다', '장비 이름, 소모품 이름, 교체한 날짜를 엑셀에 적어 올리면 한꺼번에 등록됩니다.', html`<a class="btn p" href="#file">엑셀 올리기</a><button class="btn" data-act="tpl" data-kind="part">교체 이력 양식 내려받기</button>`)}</div>`;
     const reps = [].concat.apply([], parts.map(v => v.hist.map(r => ({ r: r, v: v })))).sort((a, b) => a.r.date < b.r.date ? 1 : -1);
-    return html`<section class="box"><div class="bar"><h2>다음 교체 예정</h2><span class="sp"></span>${later('교체 기록', 2)}</div><div class="scroll"><table><thead><tr><th>상태</th><th>장비명</th><th>소모품명</th><th>설치 위치</th><th>최근 교체일</th><th class="num">기본 권장 주기</th><th>다음 예상 교체일</th><th class="num">남은 기간</th></tr></thead><tbody>
-      ${parts.map(v => html`<tr data-act="open" data-id="${v.id}"><td>${tag(v.level, v.label)}</td><td>${v.group}</td><td><button class="nm">${v.name}</button></td>${td(v.src.location)}${td(v.hist.length ? v.hist[0].date : null)}<td class="num">${HM.fmt(v.cycle)}일</td>${td(v.next)}${td(v.days == null ? null : HM.leftText(v.days), 'num')}</tr>`)}</tbody></table></div></section>
+    return html`<section class="box"><div class="bar"><h2>다음 교체 예정</h2><span class="sp"></span><button class="btn p" data-act="rep">교체 기록</button></div><div class="scroll"><table><thead><tr><th>상태</th><th>장비명</th><th>소모품명</th><th>설치 위치</th><th>최근 교체일</th><th class="num">교체 주기</th><th>계산 기준</th><th>다음 예상 교체일</th><th class="num">남은 기간</th></tr></thead><tbody>
+      ${parts.map(v => html`<tr data-act="open" data-id="${v.id}"><td>${tag(v.level, v.label)}</td><td>${v.group}</td><td><button class="nm">${v.name}</button></td>${td(v.src.location)}${td(v.hist.length ? v.hist[0].date : null)}<td class="num">${HM.fmt(v.cycle)}일</td>${td(!v.hist.length ? null : v.byAvg ? v.count + '회 교체 평균' : '기본 권장 주기')}${td(v.next)}${td(v.days == null ? null : v.isOk ? HM.leftText(v.days) : html`<b>${HM.leftText(v.days)}</b>`, 'num')}</tr>`)}</tbody></table></div></section>
       <section class="box"><div class="bar"><h2>교체 이력 ${reps.length}건</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="part" data-ext="xlsx">엑셀 내려받기</button></div>${reps.length ? html`<div class="scroll"><table><thead><tr><th>교체일</th><th>장비명</th><th>소모품명</th><th>담당자</th><th>비고</th></tr></thead><tbody>${reps.slice(0, 500).map(x => html`<tr><td>${x.r.date}</td><td>${x.v.group}</td><td>${x.v.name}</td>${td(x.r.by)}${td(x.r.memo, 'wrap')}</tr>`)}</tbody></table></div>` : empty('교체 기록이 없습니다', '엑셀로 지난 기록을 올릴 수 있습니다.')}</section>`;
   };
 
@@ -242,8 +252,8 @@
   V.claim = () => {
     const list = HM.claims(HM.state, day);
     if (!list.length) return html`<div class="box">${empty('청구할 품목이 없습니다', '안전재고 이하로 내려가거나 사용기간이 끝나 가는 품목이 생기면 여기에 모입니다.')}</div>`;
-    return html`<section class="box"><div class="bar"><h2>청구할 품목 ${list.length}건</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="claim" data-ext="csv">CSV 내려받기</button><button class="btn p" data-act="dl" data-what="claim" data-ext="xlsx">엑셀 내려받기</button></div><div class="scroll"><table><thead><tr><th>상태</th><th>구분</th><th>분류</th><th>품목명</th><th class="num">쓸 수 있는 재고</th><th class="num">안전재고</th><th class="num">부족 수량</th><th>청구 이유</th><th>청구 예정일</th><th>보관 위치</th></tr></thead><tbody>
-      ${list.map(v => { const s = v.src, f = v.flags.find(x => x.key === 'claim'); return html`<tr data-act="open" data-id="${v.id}"><td>${tag(f.level, f.label)}</td><td>${HM.KIND[s.kind]}</td><td>${v.group}</td><td><button class="nm">${v.name}</button></td><td class="num"><b>${q(v.usable, s.unit)}</b></td><td class="num">${q(s.safety, s.unit)}</td><td class="num">${q(v.lack, s.unit)}</td><td>${f.text}</td>${td(v.due)}${td(s.location)}</tr>`; })}</tbody></table></div></section>`;
+    return html`<section class="box"><div class="bar"><h2>청구할 품목 ${list.length}건</h2><span class="sp"></span><button class="btn" data-act="dl" data-what="claim" data-ext="csv">CSV 내려받기</button><button class="btn p" data-act="dl" data-what="claim" data-ext="xlsx">엑셀 내려받기</button></div><div class="scroll"><table><thead><tr><th>상태</th><th>구분</th><th>분류</th><th>품목명</th><th class="num">쓸 수 있는 재고</th><th class="num">안전재고</th><th class="num">부족 수량</th><th>청구 이유</th><th>청구 예정일</th><th>보관 위치</th><th></th></tr></thead><tbody>
+      ${list.map(v => { const s = v.src, f = v.flags.find(x => x.key === 'claim'); return html`<tr data-act="open" data-id="${v.id}"><td>${tag(f.level, f.label)}</td><td>${HM.KIND[s.kind]}</td><td>${v.group}</td><td><button class="nm">${v.name}</button></td><td class="num"><b>${q(v.usable, s.unit)}</b></td><td class="num">${q(s.safety, s.unit)}</td><td class="num">${q(v.lack, s.unit)}</td><td>${f.text}</td>${td(v.due)}${td(s.location)}<td class="num"><button class="btn" data-act="in" data-id="${v.id}">입고 기록</button></td></tr>`; })}</tbody></table></div></section>`;
   };
 
   /* ---------- 엑셀과 백업 ---------- */
@@ -334,43 +344,148 @@
     $('dlg').querySelector('.db').scrollTop = keepTop;
   }
 
-  /* ---------- 소독 기록 창 ---------- */
+  /* ---------- 기록 창 (입고, 처방 건수, 사용·폐기, 소독, 교체) ----------
+     form.run()은 지금 적힌 값으로 계산한 결과를 돌려주거나, 까닭을 담은 오류를 낸다 */
   const view = id => all.find(v => v.id === id);
-  const stepper = (id, label, val, max, help) => html`<div class="field"><label for="${id}">${label}</label><div class="step"><button type="button" data-act="step" data-for="${id}" data-d="-1" aria-label="${label} 하나 줄이기">−</button><input type="number" id="${id}" data-in="sterile" inputmode="numeric" min="0" max="${max}" step="1" value="${val}"><button type="button" data-act="step" data-for="${id}" data-d="1" aria-label="${label} 하나 늘리기">+</button></div><small>${help}</small></div>`;
-  const byField = () => html`<div class="field"><label for="sBy">담당자 (안 적어도 됩니다)</label><input type="text" id="sBy" maxlength="40" value="${ui.by}" autocomplete="off"></div>`;
+  const val = id => $(id).value;
+  const iv = it => HM.itemView(it, day, HM.state.settings, used);
+  const live = id => { const it = HM.state.items.find(i => i.id === id); if (!it) throw new Error('품목을 골라 주세요'); return it; };
+  const stepper = (id, label, v, max, help, any) => html`<div class="field"><label for="${id}">${label}</label><div class="step"><button type="button" data-act="step" data-for="${id}" data-d="-1" aria-label="${label} 하나 줄이기">−</button><input type="number" id="${id}" data-in="form" inputmode="${any ? 'decimal' : 'numeric'}" min="0" ${max == null ? '' : html`max="${max}"`} step="${any ? 'any' : '1'}" value="${v}"><button type="button" data-act="step" data-for="${id}" data-d="1" aria-label="${label} 하나 늘리기">+</button></div><small id="${id}-h">${help}</small></div>`;
+  const dateField = (id, label, v, help, max) => html`<div class="field"><label for="${id}">${label}</label><input type="date" id="${id}" data-in="form" ${max ? html`max="${max}"` : ''} value="${v || ''}">${help == null ? '' : html`<small id="${id}-h">${help}</small>`}</div>`;
+  const textField = (id, label, v, max) => html`<div class="field"><label for="${id}">${label}</label><input type="text" id="${id}" maxlength="${max}" value="${v || ''}" autocomplete="off"></div>`;
+  const arrow = (label, a, b) => a === b ? '' : html`<br>${label} ${a || '없음'} → <b>${b || '없음'}</b>`;
+  /* 기록하기 전과 후에 달라지는 것만 보여 준다 */
+  function diff(before, after) {
+    const a = iv(before), b = iv(after), u = before.unit, n = (l, x, y) => arrow(l, q(x, u), q(y, u));
+    return html`기록하면 이렇게 바뀝니다${a.sterile ? [n('지금 쓸 수 있음', a.usable, b.usable), n('사용 후 대기', a.used, b.used), n('소독 중', a.cssd, b.cssd)] : n('현재재고', a.shelf, b.shelf)}${a.casesLeft == null ? '' : arrow('남은 건수', HM.fmt(a.casesLeft) + '건', HM.fmt(b.casesLeft) + '건')}${arrow('청구 예정일', a.due, b.due)}${arrow('상태', a.label, b.label)}`;
+  }
   let form = null;
+  function openForm(f, title, body, focus, big) {
+    form = f;
+    openDlg(title, html`${body}${textField('sBy', '담당자 (안 적어도 됩니다)', ui.by, 40)}<p class="after n" id="sAfter"></p><p class="err" id="sErr" role="alert" hidden></p>`,
+      html`<button class="btn" data-act="closeDlg">취소</button><button class="btn p" data-act="saveForm">기록하기</button>`, big);
+    preview(); const el = $(focus); if (el) { el.focus(); if (el.select) el.select(); }
+  }
+  function preview() {
+    $('sErr').hidden = true;
+    try { show($('sAfter'), form.run().show); } catch (x) { $('sAfter').textContent = x.message; }
+  }
+  function saveForm() {
+    let r; const by = val('sBy').trim();
+    try { r = form.run(); } catch (x) { const e = $('sErr'); e.textContent = x.message; e.hidden = false; e.scrollIntoView({ block: 'nearest' }); return; }
+    ui.by = by; closeDlg();
+    change(r.msg, s => {
+      (r.items || []).forEach(x => { const i = s.items.findIndex(y => y.id === x.item.id); if (i < 0) throw new Error('품목을 찾을 수 없습니다'); s.items[i] = x.item; x.logs.forEach(l => HM.log(s, x.item, l, by)); });
+      if (r.rep) s.replacements.push(Object.assign({ id: HM.uid('r'), by: by }, r.rep));
+    }, { watch: true });
+  }
+
+  /* 입고. id가 없으면 품목부터 고른다 */
+  function openIn(id) {
+    const items = HM.state.items;
+    if (!items.length) return toast('먼저 품목을 엑셀로 등록해 주세요', { bad: true });
+    const f = { id: id || null, auto: true,
+      fill() {
+        const it = HM.state.items.find(i => i.id === f.id), st = it && it.manage === 'sterile';
+        $('fPeriod').value = it && it.periodDays || ''; f.auto = true;
+        $('fExp').value = st && it.sterileDays && HM.isDate(val('fDate')) ? HM.addDays(val('fDate'), it.sterileDays) : '';
+        $('fQty-h').textContent = it ? '지금 재고 ' + q(HM.sumLots(it.lots), it.unit) : '품목을 먼저 골라 주세요';
+      },
+      on(el) {
+        if (el.id === 'fItem') { const k = HM.key(el.value), it = HM.state.items.find(i => HM.key(i.name) === k), next = it ? it.id : null; if (next !== f.id) { f.id = next; f.fill(); } }
+        if (el.id === 'fExp') f.auto = false;
+        if (el.id === 'fDate' && f.auto && f.id) { const it = live(f.id); if (it.manage === 'sterile' && it.sterileDays && HM.isDate(el.value)) $('fExp').value = HM.addDays(el.value, it.sterileDays); }
+      },
+      run() {
+        const it = live(f.id), exp = val('fExp'), r = HM.receive(it, { qty: val('fQty'), date: val('fDate'), expiry: exp, periodDays: val('fPeriod') }, HM.today());
+        const dated = !exp && it.lots.some(l => l.expiry);
+        return { items: [r], msg: it.name + ' ' + q(r.logs[0].qty, it.unit) + ' 입고를 기록했습니다', show: html`${diff(it, r.item)}${dated ? html`<br>유효기간을 비워 두면 이번에 들어온 것은 유효기간 알림이 뜨지 않습니다.` : ''}` };
+      } };
+    const v = id && view(id);
+    openForm(f, v ? v.name + ' 입고 기록' : '입고 기록', html`${v ? '' : html`<div class="field"><label for="fItem">품목</label><input type="text" id="fItem" data-in="form" list="fItems" autocomplete="off" placeholder="이름을 몇 글자 적고 목록에서 고르세요"><datalist id="fItems">${items.map(i => html`<option value="${i.name}"></option>`)}</datalist><small>목록에 없는 새 품목은 엑셀로 먼저 등록해 주세요</small></div>`}
+      <div class="pair">${stepper('fQty', '입고 수량', '', null, '', true)}${dateField('fDate', '입고일', day, '오늘이거나 그 전 날짜', day)}${dateField('fExp', '유효기간', '', '포장에 적힌 날짜. 없으면 비워 두세요')}<div class="field"><label for="fPeriod">사용기간(일)</label><input type="number" id="fPeriod" data-in="form" min="0" step="1" inputmode="numeric"><small>입고일에 더해 청구 예정일을 구합니다</small></div></div>`, v ? 'fQty' : 'fItem');
+    f.fill(); preview();
+  }
+
+  /* 처방·검사 건수. 여러 품목을 한 번에 적고, 적는 동안 남는 재고를 바로 보여 준다 */
+  function openCase(id) {
+    const list = all.filter(v => v.casesLeft != null).sort((a, b) => (b.id === id) - (a.id === id) || a.name.localeCompare(b.name, 'ko'));
+    if (!list.length) return openDlg('처방 건수 입력', empty('건수로 줄어드는 품목이 없습니다', "엑셀 양식의 '1건당 소모량' 칸에 숫자를 적어 올리면, 건수만 적어도 재고가 자동으로 줄어듭니다."), html`<button class="btn" data-act="closeDlg">닫기</button>`);
+    const rowOf = el => document.querySelector('#fRows tr[data-row="' + el.dataset.id + '"]');
+    const f = {
+      on(el) {
+        if (el.id === 'fFind') { const k = HM.key(el.value); document.querySelectorAll('#fRows tr').forEach(r => { r.hidden = HM.key(r.dataset.name).indexOf(k) < 0; }); return; }
+        if (!el.dataset.id) return;
+        const it = live(el.dataset.id), v = iv(it), n = el.value === '' ? 0 : Number(el.value), row = rowOf(el), left = HM.round(v.usable - n * it.perCase), good = Number.isInteger(n) && n >= 0;
+        row.classList.toggle('over', !good || left < 0);
+        show(row.querySelector('.r-left'), !good ? html`<b>0 이상의 숫자</b>` : left < 0 ? html`<b>${q(-left, it.unit)} 모자람</b>` : html`<b>${q(left, it.unit)}</b>`);
+        show(row.querySelector('.r-case'), !good || left < 0 ? html`${HM.fmt(v.casesLeft)}건까지` : html`${HM.fmt(HM.maxCases(it, left))}건`);
+      },
+      run() {
+        const items = [], total = [];
+        document.querySelectorAll('#fRows input').forEach(el => {
+          if (el.value === '' && !el.validity.badInput) return;
+          if (Number(el.value) === 0 && el.value !== '') return;
+          const it = live(el.dataset.id);
+          try { items.push(HM.useCases(it, { cases: el.value, date: val('fDate') }, HM.today())); } catch (x) { throw new Error(it.name + ': ' + x.message); }
+          total.push(it);
+        });
+        if (!items.length) throw new Error('건수를 적으면 남는 재고가 바로 계산됩니다');
+        const now = items.filter((r, i) => iv(r.item).flags.some(x => x.key === 'claim') && !iv(total[i]).flags.some(x => x.key === 'claim')).map(r => r.item.name);
+        return { items: items, msg: items.length === 1 ? total[0].name + ' ' + HM.fmt(items[0].logs[0].cases) + '건을 기록했습니다' : items.length + '개 품목의 건수를 기록했습니다',
+          show: items.length === 1 ? diff(total[0], items[0].item) : html`${items.length}개 품목의 재고가 줄어듭니다${now.length ? html`<br>청구 필요로 바뀌는 품목: <b>${now.join(', ')}</b>` : ''}` };
+      } };
+    openForm(f, '처방·검사 건수 입력', html`<div class="pair">${dateField('fDate', '날짜', day, null, day)}${list.length > 8 ? html`<div class="field"><label for="fFind">품목 찾기</label><input type="search" id="fFind" data-in="form" autocomplete="off"></div>` : ''}</div>
+      <div class="prev"><table id="fRows"><thead><tr><th>품목명</th><th class="num">1건당 소모량</th><th class="num">지금 재고</th><th class="num">건수</th><th class="num">기록 후 재고</th><th class="num">그 뒤 남은 건수</th></tr></thead><tbody>${list.map(v => html`<tr data-row="${v.id}" data-name="${v.name}"><td>${v.name}</td><td class="num">${q(v.src.perCase, v.src.unit)}</td><td class="num">${q(v.usable, v.src.unit)}</td><td class="num"><input type="number" class="cases" data-in="form" data-id="${v.id}" min="0" max="${v.casesLeft}" step="1" inputmode="numeric" aria-label="${v.name} 건수"></td><td class="num r-left">${q(v.usable, v.src.unit)}</td><td class="num r-case">${HM.fmt(v.casesLeft)}건</td></tr>`)}</tbody></table></div>`, null, true);
+    const first = $('dlg').querySelector('.cases'); if (first) first.focus();
+  }
+
+  /* 사용과 폐기 (소모품) */
+  function openTake(id, old) {
+    const v = view(id); if (!v) return;
+    const u = v.src.unit;
+    const f = { on(el) { if (el.id === 'fOut') $('fWhy').disabled = !(Number(el.value) > 0); },
+      run() {
+        const it = live(id), r = HM.consume(it, { used: val('fUse'), discard: val('fOut'), reason: val('fWhy'), date: val('fDate') }, HM.today());
+        return { items: [r], msg: it.name + ' ' + r.logs.map(l => q(Math.abs(l.qty), u) + ' ' + HM.LOG[l.type]).join(', ') + ' 기록을 남겼습니다', show: diff(it, r.item) };
+      } };
+    openForm(f, v.name + ' 사용·폐기 기록', html`<div class="pair">${stepper('fUse', '사용한 수량', 0, v.usable, '지금 쓸 수 있는 것 ' + q(v.usable, u), true)}${stepper('fOut', '폐기한 수량', old ? v.expired : 0, v.shelf, v.expired ? '유효기간 지난 것 ' + q(v.expired, u) + '부터 뺍니다' : '유효기간이 가까운 것부터 뺍니다', true)}
+      <div class="field"><label for="fWhy">폐기한 이유</label><select id="fWhy" data-in="form">${['유효기간 지남', '파손이나 오염', '분실', '기타'].map((x, i) => html`<option ${i === (v.expired ? 0 : 1) ? new Safe('selected') : ''}>${x}</option>`)}</select></div>${dateField('fDate', '날짜', day, null, day)}</div>`, old ? 'fOut' : 'fUse');
+    f.on($('fOut'));
+  }
+
+  /* 장비 소모품 교체 */
+  function openReplace(id) {
+    const parts = HM.state.parts;
+    if (!parts.length) return toast('먼저 장비 소모품을 엑셀로 등록해 주세요', { bad: true });
+    const groups = new Map(); parts.forEach(p => { if (!groups.has(p.equipment)) groups.set(p.equipment, []); groups.get(p.equipment).push(p); });
+    const basis = v => v.cycle + '일 (' + (v.byAvg ? v.count + '회 교체 평균' : '기본 권장 주기') + ')';
+    const f = { on() {}, run() {
+      const s = HM.state, p = s.parts.find(x => x.id === val('fPart')); if (!p) throw new Error('교체한 소모품을 골라 주세요');
+      const a = HM.partView(p, s.replacements, day, s.settings), date = val('fDate'); HM.checkReplace(a.hist, date, HM.today());
+      const b = HM.partView(p, s.replacements.concat([{ partId: p.id, date: date }]), day, s.settings), prev = a.hist.find(r => r.date < date);
+      return { rep: { partId: p.id, date: date, memo: val('fMemo').trim() }, msg: p.name + ' 교체를 기록했습니다. 다음 예상 교체일은 ' + b.next + '입니다',
+        show: html`기록하면 이렇게 바뀝니다${prev ? html`<br>직전 교체일 ${prev.date}, 이번에 <b>${HM.fmt(HM.diffDays(prev.date, date))}일</b> 사용` : ''}${arrow('교체 주기', basis(a), basis(b))}${arrow('다음 예상 교체일', a.next, b.next)}<br>남은 기간 <b>${HM.leftText(b.days)}</b>` };
+    } };
+    openForm(f, '장비 소모품 교체 기록', html`<div class="field"><label for="fPart">교체한 소모품</label><select id="fPart" data-in="form"><option value="">골라 주세요</option>${Array.from(groups).map(([g, l]) => html`<optgroup label="${g}">${l.map(p => html`<option value="${p.id}" ${p.id === id ? new Safe('selected') : ''}>${g}, ${p.name}</option>`)}</optgroup>`)}</select></div>${dateField('fDate', '교체일', day, '오늘이거나 그 전 날짜', day)}${textField('fMemo', '비고 (안 적어도 됩니다)', '', 300)}`, id ? 'fDate' : 'fPart');
+  }
+
+  /* 소독물품 */
   function openUse(id) {
     const v = view(id); if (!v) return;
-    form = { kind: 'use', id: id, linked: true };
-    const u = v.src.unit;
-    openDlg(v.name + ' 사용·내림 기록', html`<div>${flow(v)}</div><div class="pair">${stepper('sUsed', '오늘 사용한 개수', 0, v.usable, '지금 쓸 수 있는 것 ' + q(v.usable, u))}${stepper('sSent', '소독으로 내린 개수', v.used, v.used + v.usable, '사용 후 대기 중인 것 ' + q(v.used, u))}</div>${byField()}<p class="after n" id="sAfter"></p><p class="err" id="sErr" role="alert" hidden></p>`,
-      html`<button class="btn" data-act="closeDlg">취소</button><button class="btn p" data-act="saveSterile">기록하기</button>`);
-    preview(); $('sUsed').select();
+    const u = v.src.unit; let linked = true;
+    openForm({
+      on(el) { if (el.id === 'sSent') linked = false; if (el.id === 'sUsed' && linked) $('sSent').value = view(id).used + (parseInt(el.value, 10) || 0); },   // 보통 사용한 만큼 내리므로 같이 채운다
+      run() { const it = live(id), r = HM.sterileUse(it, { used: val('sUsed'), sent: val('sSent') }, HM.today()); return { items: [r], msg: it.name + ' 사용·내림을 기록했습니다', show: diff(it, r.item) }; }
+    }, v.name + ' 사용·내림 기록', html`<div>${flow(v)}</div><div class="pair">${stepper('sUsed', '오늘 사용한 개수', 0, v.usable, '지금 쓸 수 있는 것 ' + q(v.usable, u))}${stepper('sSent', '소독으로 내린 개수', v.used, v.used + v.usable, '사용 후 대기 중인 것 ' + q(v.used, u))}</div>`, 'sUsed');
   }
   function openDone(id) {
     const v = view(id); if (!v || !v.cssd) return;
-    form = { kind: 'done', id: id, auto: true };
-    const sd = v.src.sterileDays;
-    openDlg(v.name + ' 소독 완료', html`<div>${flow(v)}</div>${stepper('sQty', '소독이 끝난 개수', v.cssd, v.cssd, '소독 중인 것 ' + q(v.cssd, v.src.unit))}
-      <div class="pair"><div class="field"><label for="sDate">소독한 날</label><input type="date" id="sDate" data-in="sterile" max="${day}" value="${day}"></div><div class="field"><label for="sExp">새 유효기간</label><input type="date" id="sExp" data-in="sterile" value="${sd ? HM.addDays(day, sd) : ''}"><small>${sd ? '소독한 날부터 ' + sd + '일로 계산했습니다' : '포장에 적은 날짜를 골라 주세요'}</small></div></div>${byField()}<p class="after n" id="sAfter"></p><p class="err" id="sErr" role="alert" hidden></p>`,
-      html`<button class="btn" data-act="closeDlg">취소</button><button class="btn p" data-act="saveSterile">기록하기</button>`);
-    preview(); $('sQty').select();
-  }
-  const run = it => form.kind === 'use' ? HM.sterileUse(it, { used: $('sUsed').value, sent: $('sSent').value }, HM.today()) : HM.sterileDone(it, { qty: $('sQty').value, date: $('sDate').value, expiry: $('sExp').value }, HM.today());
-  function preview() {
-    const v = view(form.id), e = $('sErr'), u = v.src.unit; e.hidden = true;
-    try {
-      const n = HM.itemView(run(v.src).item, day, HM.state.settings), part = (l, a, b) => a === b ? '' : html`<br>${l} ${HM.fmt(a)} → <b>${q(b, u)}</b>`;
-      show($('sAfter'), html`기록하면 이렇게 바뀝니다${part('지금 쓸 수 있음', v.usable, n.usable)}${part('사용 후 대기', v.used, n.used)}${part('소독 중', v.cssd, n.cssd)}`);
-    } catch (x) { $('sAfter').textContent = x.message; }
-  }
-  function saveSterile() {
-    const it = HM.state.items.find(i => i.id === form.id), by = $('sBy').value.trim();
-    let res; try { if (!it) throw new Error('품목을 찾을 수 없습니다'); res = run(it); } catch (x) { const e = $('sErr'); e.textContent = x.message; e.hidden = false; return; }
-    ui.by = by; closeDlg();
-    change(it.name + (form.kind === 'use' ? ' 사용·내림을 기록했습니다' : ' 소독 완료를 기록했습니다'), s => {
-      s.items[s.items.findIndex(i => i.id === it.id)] = res.item; res.logs.forEach(l => HM.log(s, res.item, l, by));
-    });
+    const sd = v.src.sterileDays; let auto = true;
+    openForm({
+      on(el) { if (el.id === 'sExp') auto = false; if (el.id === 'sDate' && auto && sd && HM.isDate(el.value)) $('sExp').value = HM.addDays(el.value, sd); },
+      run() { const it = live(id), r = HM.sterileDone(it, { qty: val('sQty'), date: val('sDate'), expiry: val('sExp') }, HM.today()); return { items: [r], msg: it.name + ' 소독 완료를 기록했습니다', show: diff(it, r.item) }; }
+    }, v.name + ' 소독 완료', html`<div>${flow(v)}</div>${stepper('sQty', '소독이 끝난 개수', v.cssd, v.cssd, '소독 중인 것 ' + q(v.cssd, v.src.unit))}<div class="pair">${dateField('sDate', '소독한 날', day, null, day)}${dateField('sExp', '새 유효기간', sd ? HM.addDays(day, sd) : '', sd ? '소독한 날부터 ' + sd + '일로 계산했습니다' : '포장에 적은 날짜를 골라 주세요')}</div>`, 'sQty');
   }
 
   /* ---------- 버튼 동작 ---------- */
@@ -404,26 +519,18 @@
       $('toasts').textContent = '';
       if (ok) toast(HM.fmt(n) + '건을 등록했습니다' + (p.count.error ? '. 오류 ' + p.count.error + '줄은 뺐습니다' : ''));
     },
-    sUse: d => openUse(d.id), sDone: d => openDone(d.id), saveSterile: saveSterile,
+    sUse: d => openUse(d.id), sDone: d => openDone(d.id), saveForm: saveForm,
+    'in': d => openIn(d.id), 'case': d => openCase(d.id), take: d => openTake(d.id), takeOld: d => openTake(d.id, true), rep: d => openReplace(d.id),
+    sampleNew: () => confirmBox({ title: '예시를 처음으로 되돌릴까요?', body: '연습하면서 적은 내용을 지우고, 오늘 날짜에 맞춘 처음 예시로 바꿉니다.', ok: '되돌리기', danger: true }).then(y => { if (y) change('예시를 처음으로 되돌렸습니다', () => { const st = HM.state.settings; HM.state = Object.assign(HM.sample(), { settings: st }); }); }),
     sAgain: d => { const v = view(d.id); if (!v) return; confirmBox({ title: '다시 소독으로 내릴까요?', body: v.name + ' 가운데 유효기간이 지난 것(' + q(v.expired, v.src.unit) + ')을 소독 중으로 옮깁니다.', ok: '소독으로 내리기' }).then(y => { if (!y) return; closeDlg(); change('다시 소독으로 내렸습니다', s => { const i = s.items.findIndex(x => x.id === d.id), r = HM.sterileResend(s.items[i], HM.today()); s.items[i] = r.item; r.logs.forEach(l => HM.log(s, r.item, l, ui.by)); }); }); },
-    step: d => { const el = $(d['for']); el.value = Math.min(Number(el.max), Math.max(0, (parseInt(el.value, 10) || 0) + Number(d.d))); onSterile(el); }
+    step: d => { const el = $(d['for']); el.value = Math.min(el.max === '' ? Infinity : Number(el.max), Math.max(0, HM.round((Number(el.value) || 0) + Number(d.d)))); onForm(el); }
   };
-  function onSterile(el) {
-    if (form.kind === 'use') {
-      if (el.id === 'sSent') form.linked = false;
-      if (el.id === 'sUsed' && form.linked) $('sSent').value = view(form.id).used + (parseInt(el.value, 10) || 0);   // 보통 사용한 만큼 내리므로 같이 채운다
-    } else {
-      const v = view(form.id);
-      if (el.id === 'sExp') form.auto = false;
-      if (el.id === 'sDate' && form.auto && v.src.sterileDays && HM.isDate(el.value)) $('sExp').value = HM.addDays(el.value, v.src.sterileDays);
-    }
-    preview();
-  }
+  const onForm = el => { form.on(el); preview(); };
   const reguess = () => { const d = HM.detect(imp.book.sheets[imp.sheet].rows, imp.kind); imp.header = d.header; imp.map = d.map; };
   const I = {
     q: el => { F().q = el.value; F().limit = PAGE; drawGrid(); },
     logType: el => { ui.log = { type: el.value, limit: PAGE }; render(); },
-    sterile: onSterile,
+    form: onForm,
     iKind: el => { imp.kind = el.value; reguess(); drawImport(); },
     iSheet: el => { imp.sheet = +el.value; reguess(); drawImport(); },
     iHead: el => { imp.header = +el.value; imp.open = true; const r = imp.book.sheets[imp.sheet].rows, d = HM.detect([r[imp.header]], imp.kind); imp.map = d.map; drawImport(); },
@@ -432,14 +539,14 @@
     iWipe: el => { imp.wipe = el.checked; drawImport(); }
   };
   document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled && A[b.dataset.act]) A[b.dataset.act](b.dataset, b); });
-  document.addEventListener('input', e => { const k = e.target.dataset.in; if ((k === 'q' || k === 'sterile') && I[k]) I[k](e.target); });
+  document.addEventListener('input', e => { const k = e.target.dataset.in; if ((k === 'q' || k === 'form') && I[k]) I[k](e.target); });
   document.addEventListener('change', e => {
     const t = e.target, k = t.dataset.in;
-    if (k && k !== 'q' && k !== 'sterile' && I[k]) return I[k](t);
+    if (k && k !== 'q' && k !== 'form' && I[k]) return I[k](t);
     if (t.id === 'file' && t.files[0]) { takeFile(t.files[0]); t.value = ''; }
     if (t.id === 'json' && t.files[0]) { restore(t.files[0]); t.value = ''; }
   });
-  $('dlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.step input,#sBy') && !e.isComposing) { e.preventDefault(); saveSterile(); } });
+  $('dlg').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.step input,.cases,#sBy,#fPeriod,#fMemo') && !e.isComposing) { e.preventDefault(); saveForm(); } });
   function restore(file) {
     file.arrayBuffer().then(b => {
       const s = HM.parseBackup(HM.decodeText(new Uint8Array(b)));

@@ -42,7 +42,6 @@ const ok = (name, v) => eq(name, !!v, true);
     await p.fill('[data-in=q]', '없는물건'); ok('찾은 것 없음 안내', (await p.textContent('#grid')).includes('찾는 품목이 없습니다')); await p.click('text=검색과 분류 지우기');
     await p.click('.tree button:has-text("비품")'); eq('분류로 보기', await p.$$eval('#grid tbody tr', x => x.length), 3); await p.click('.tree button:has-text("전체")');
     await p.click('th button:has-text("현재재고")'); await p.click('th button:has-text("현재재고")'); eq('재고 많은 순', await p.$eval('#grid .nm', e => e.textContent), '일회용 주사기 5cc');
-    await p.click('.later:has-text("처방 건수")', { force: true }); ok('아직 안 되는 기능 안내', (await p.textContent('#toasts')).includes('Step 2'));
     await p.click('text=예시 지우고 시작하기'); await p.click('#ask button:has-text("취소")'); eq('취소하면 그대로', (await state(p)).items.length, 8);
     await p.click('text=예시 지우고 시작하기'); await p.click('#ask button[value=yes]'); await p.waitForSelector('#toasts .toast:has-text("지웠습니다")'); ok('빈 화면 안내', (await p.textContent('main')).includes('등록된 품목이 없습니다'));
     for (const v of ['stock', 'sterile', 'part', 'log', 'claim', 'file']) { await p.goto(URL_ + '#' + v); ok('빈 상태 ' + v, (await p.textContent('main')).length > 20); }
@@ -54,7 +53,7 @@ const ok = (name, v) => eq(name, !!v, true);
     const p = await open('sterile'); const it = async () => { const i = (await state(p)).items.find(x => x.name === '드레싱 세트'); return [i.lots.reduce((a, l) => a + l.qty, 0), i.used, i.cssd]; };
     ok('오늘 3 사용 3 내림', /오늘 3세트 사용, 3세트 소독으로 내림/.test(await p.textContent('.set')));
     await p.click('.set button:has-text("사용·내림")'); await p.fill('#sUsed', '2'); eq('내린 개수 자동', await p.inputValue('#sSent'), '2'); await p.fill('#sSent', '1');
-    ok('미리 계산', /쓸 수 있음 5 → 3세트.*대기 0 → 1세트.*소독 중 3 → 4세트/s.test((await p.textContent('#sAfter')).replace(/3 세트/, '3세트').replace(/ 세트/g, '세트')));
+    ok('미리 계산', /쓸 수 있음 5세트 → 3세트.*대기 0세트 → 1세트.*소독 중 3세트 → 4세트/s.test((await p.textContent('#sAfter')).replace(/ 세트/g, '세트')));
     await p.click('#dlg button:has-text("기록하기")'); eq('2 사용 1 내림', await it(), [3, 1, 4]); ok('오늘 합계', /오늘 5세트 사용, 4세트/.test(await p.textContent('.set')));
     await p.click('#toasts button'); eq('되돌리기', await it(), [5, 0, 3]);
     await p.click('.set button:has-text("사용·내림")');
