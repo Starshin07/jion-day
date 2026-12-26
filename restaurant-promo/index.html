@@ -13,16 +13,17 @@
     </style>
   </head>
   <body>
-    <div id="root" data-composition-id="main" data-start="0" data-duration="15" data-width="1080" data-height="1920">
+    <div id="root" data-composition-id="main" data-start="0" data-duration="22.5" data-width="1080" data-height="1920">
       <div id="steak" data-composition-id="steak" data-composition-src="compositions/steak.html" data-track-kind="graphics"
         data-variable-values='{"menu1":"스테이크"}'
-        data-start="0" data-duration="7.4" data-track-index="1" data-width="1080" data-height="1920" style="z-index:1"></div>
+        data-start="0" data-duration="10.9" data-track-index="1" data-width="1080" data-height="1920" style="z-index:1"></div>
       <div id="octopus" data-composition-id="octopus" data-composition-src="compositions/octopus.html" data-track-kind="graphics"
         data-variable-values='{"menu2":"문어"}'
-        data-start="6.8" data-duration="5.6" data-track-index="2" data-width="1080" data-height="1920" style="z-index:2"></div>
+        data-start="10.4" data-duration="7.5" data-track-index="2" data-width="1080" data-height="1920" style="z-index:2"></div>
       <div id="closing" data-composition-id="closing" data-composition-src="compositions/closing.html" data-track-kind="graphics"
-        data-variable-values='{"shop":"가게 이름","place":"동네 이름","insta":"@계정"}'
-        data-start="11.8" data-duration="3.2" data-track-index="1" data-width="1080" data-height="1920" style="z-index:3"></div>
+        data-variable-values='{"shop":"가게 이름","place":"동네 이름","insta":"@계정","shopsize":168}'
+        data-start="17.5" data-duration="5" data-track-index="1" data-width="1080" data-height="1920" style="z-index:3"></div>
+      <audio id="music" class="clip" src="assets/music.mp3" data-start="0" data-duration="22.5" data-volume="1" data-track-index="3"></audio>
     </div>
     <script>
       gsap.registerPlugin(CustomEase);
