@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>레스토랑 홍보영상</title>
+    <script src="assets/vendor/gsap.min.js"></script>
+    <script src="assets/vendor/CustomEase.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1080px; height: 1920px; overflow: hidden; background: #26140f; }
+      #root { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="15" data-width="1080" data-height="1920">
+      <div id="steak" data-composition-id="steak" data-composition-src="compositions/steak.html" data-track-kind="graphics"
+        data-variable-values='{"menu1":"스테이크"}'
+        data-start="0" data-duration="7.4" data-track-index="1" data-width="1080" data-height="1920" style="z-index:1"></div>
+      <div id="octopus" data-composition-id="octopus" data-composition-src="compositions/octopus.html" data-track-kind="graphics"
+        data-variable-values='{"menu2":"문어"}'
+        data-start="6.8" data-duration="5.6" data-track-index="2" data-width="1080" data-height="1920" style="z-index:2"></div>
+      <div id="closing" data-composition-id="closing" data-composition-src="compositions/closing.html" data-track-kind="graphics"
+        data-variable-values='{"shop":"가게 이름","place":"동네 이름","insta":"@계정"}'
+        data-start="11.8" data-duration="3.2" data-track-index="1" data-width="1080" data-height="1920" style="z-index:3"></div>
+    </div>
+    <script>
+      gsap.registerPlugin(CustomEase);
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>
