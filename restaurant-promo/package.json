@@ -1,0 +1,11 @@
+{
+  "name": "restaurant-promo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx --yes hyperframes@0.10.73 preview",
+    "check": "npx --yes hyperframes@0.10.73 check",
+    "render": "npx --yes hyperframes@0.10.73 render",
+    "share": "npx --yes hyperframes@0.10.73 share"
+  }
+}

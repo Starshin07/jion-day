@@ -1,0 +1,12 @@
+# This repository is public: the shop's photos, music and rendered previews stay out of it.
+assets/*.jpg
+assets/*.mp3
+assets/*.wav
+preview/
+renders/
+*.mp4
+# Downloaded again when needed (see README.md)
+assets/fonts/
+.hyperframes/
+node_modules/
+shop-info.json
