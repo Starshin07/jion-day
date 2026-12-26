@@ -28,7 +28,7 @@
           const tl = gsap.timeline({ paused: true });
           const at = (fx, fy, s) => ({ x: 540 - fx * s, y: 960 - fy * s, scale: s });
           tl.fromTo("#octo-stage", { opacity: 0 }, { opacity: 1, duration: 0.6, ease: "premium" }, 0);
-          tl.fromTo("#octo-drift", { scale: 1.06 }, { scale: 1, duration: 7.5, ease: "none" }, 0);
+          tl.fromTo("#octo-drift", { scale: 1.06 }, { scale: 1, duration: 7.8, ease: "none" }, 0);
           // suckers -> herb oil, then the pull-back starts while the glide is still landing
           tl.fromTo("#octo-pan2", { x: 0, y: 0 }, { x: 400, y: -210, duration: 3.2, ease: "sine.inOut" }, 0.3);
           tl.fromTo("#octo-back", { x: 0, y: 0 }, { x: -400, y: 210, duration: 2.5, ease: "premium" }, 2.9);

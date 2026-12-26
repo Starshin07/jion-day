@@ -31,7 +31,7 @@
           const tl = gsap.timeline({ paused: true });
           // camera: focal point (native photo px, +1000 for the added table) held at the frame centre
           const at = (fx, fy, s) => ({ x: 540 - fx * s, y: 960 - (fy + 1000) * s, scale: s });
-          tl.fromTo("#steak-drift", { scale: 1.07 }, { scale: 1, duration: 10.9, ease: "none" }, 0);
+          tl.fromTo("#steak-drift", { scale: 1.17 }, { scale: 1, duration: 11.1, ease: "power1.out" }, 0);
           // cut face -> grilled vegetables, then the pull-back starts (on the music's change) while the glide lands
           tl.fromTo("#steak-glide", { x: 0, y: 0 }, { x: -1050, y: 50, duration: 3.2, ease: "sine.inOut" }, 2.9);
           tl.fromTo("#steak-back", { x: 0, y: 0 }, { x: 1050, y: -50, duration: 2.7, ease: "premium" }, 5.5);
